@@ -11,6 +11,13 @@ Implemented and verified October 24, 2026, using disposable local accounts/datab
 - A teacher's portal checks WhatsApp status on opening, returning to the tab, and every 30 seconds while visible. A disconnected state shows a ten-second warning toast with a **Connect WhatsApp** link. It repeats on reopening while disconnected and when a new disconnection is detected. Returning to a disconnected portal can remind again, debounced for one minute to avoid duplicate focus/visibility toasts.
 - Ordinary navigation and repeated background checks do not flood the page with the same warning. A confirmed connected status dismisses an outstanding reminder. Temporary status-request failures are not reported as disconnections. Admin/student sessions never request teacher WhatsApp status.
 
+### WhatsApp loading limit (added December 20, 2026)
+
+- A saved WhatsApp session has 8 seconds to connect, retries included (`LOAD_LIMIT_MS` in `server/utils/whatsappManager.js`). After that, or as soon as WhatsApp reports the device as logged out, its credentials are deleted from MongoDB and the WhatsApp page asks the teacher to reconnect. The same limit applies when a connected session drops.
+- The limit cannot tell an expired session from a server without internet access or with the wrong `WHATSAPP_AUTH_KEY`: in each case the saved link is removed and the teacher must scan a new QR code.
+- After a failure nothing restarts until the teacher presses **Reconnect WhatsApp** (`POST /api/teacher/whatsapp/connect`). QR scanning itself is not timed.
+- The server uses the current WhatsApp Web version, refreshed every six hours, because WhatsApp rejects outdated versions (including the one bundled with Baileys) with code 405.
+
 ## Checks completed
 
 - `npm test --prefix server`: **56/56 passed**, including strict role selection, seven-day expiry, simulated day-six renewal, and rejection of missing/forged/expired/deleted-account/password-invalidated renewal attempts.

@@ -1,5 +1,6 @@
 import Skeleton from './Skeleton';
 import UserTable from './UserTable';
+import '../utils/sidebarState';
 
 function Panel({ children, className = '' }) {
   return <div className={`bg-white border border-slate-200 rounded-2xl p-6 space-y-4 ${className}`}>{children}</div>;
@@ -11,14 +12,14 @@ export default function DashboardSkeleton({ variant = 'student' }) {
   return (
     <div className="min-h-screen bg-slate-50 w-full overflow-x-hidden">
       {teacher && (
-        <div aria-hidden="true" className="hidden lg:flex fixed inset-y-0 left-0 w-[260px] bg-white border-r border-slate-200 p-6 flex-col gap-8">
+        <div aria-hidden="true" className="teacher-sidebar hidden lg:flex fixed inset-y-0 left-0 w-[260px] bg-white border-r border-slate-200 p-6 flex-col gap-8">
           <div className="flex items-center gap-3"><Skeleton className="h-12 w-12 rounded-full shrink-0" /><Skeleton className="h-6 w-28" /></div>
           <div className="space-y-4">{[0, 1, 2, 3, 4, 5, 6].map((item) => <Skeleton key={item} className="h-10 w-full" />)}</div>
           <div className="mt-auto space-y-3"><Skeleton className="h-10 w-full" /><Skeleton className="h-4 w-32" /></div>
         </div>
       )}
-      <div className={teacher ? 'lg:pl-[260px]' : ''}>
-        <div aria-hidden="true" className="bg-white border-b border-slate-200 h-16 px-6 flex items-center justify-between">
+      <div className={teacher ? 'teacher-content' : ''}>
+        <div aria-hidden="true" className="teacher-topbar bg-white border-b border-slate-200 h-16 px-6 flex items-center justify-between">
           <Skeleton className="h-7 w-44" /><Skeleton className="h-9 w-24" />
         </div>
         <div role="status" aria-label="Loading dashboard" aria-busy="true" className="max-w-[1440px] mx-auto p-4 sm:p-6 space-y-6">

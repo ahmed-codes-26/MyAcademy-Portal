@@ -130,7 +130,7 @@ export default function TestNotesPage() {
   return (
     <div className="min-h-screen bg-slate-50">
       <TeacherSidebar />
-      <div className="lg:ml-[260px]">
+      <div className="teacher-content">
         <MobileHeader />
         <header className="hidden lg:flex h-16 sticky top-0 z-30 items-center justify-between gap-6 bg-white border-b border-slate-200 px-6 shadow-sm">
           <h2 className="text-lg font-bold text-slate-800">Test notes</h2>

@@ -3,12 +3,14 @@ import logoUrl from '../assets/logo.svg';
 import { useState, useEffect } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/auth';
-import { LayoutDashboard, CalendarCheck, CreditCard, BarChart3, FileText, LogOut, MessageSquare, X } from 'lucide-react';
+import { LayoutDashboard, CalendarCheck, CreditCard, BarChart3, FileText, LogOut, MessageSquare, PanelLeft, X } from 'lucide-react';
+import { isSidebarCollapsed, setSidebarCollapsed } from '../utils/sidebarState';
 
 export default function TeacherSidebar() {
   const { admin, logout } = useAuth();
   const navigate = useNavigate();
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(false); // Mobile drawer
+  const [collapsed, setCollapsed] = useState(isSidebarCollapsed); // Laptop/desktop panel
 
   useEffect(() => {
     const handleToggle = () => setIsOpen((prev) => !prev);
@@ -22,6 +24,11 @@ export default function TeacherSidebar() {
       window.removeEventListener('close-sidebar', handleClose);
     };
   }, []);
+
+  const toggleCollapsed = () => {
+    setSidebarCollapsed(!collapsed);
+    setCollapsed(!collapsed);
+  };
 
   const handleLogout = () => {
     logout();
@@ -55,7 +62,20 @@ export default function TeacherSidebar() {
         />
       )}
 
-      <aside className={`fixed left-0 top-0 h-screen w-[260px] bg-white border-r border-slate-200 shadow-sm flex flex-col py-6 z-50 transition-transform duration-300 ease-in-out lg:translate-x-0 ${
+      {/* Outside the panel so it stays reachable while the panel is hidden. */}
+      <button
+        type="button"
+        className="teacher-sidebar-toggle hidden lg:flex fixed z-[51] w-8 h-8 items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+        onClick={toggleCollapsed}
+        aria-controls="teacher-sidebar"
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+      >
+        <PanelLeft className="w-[18px] h-[18px]" aria-hidden="true" />
+      </button>
+
+      <aside id="teacher-sidebar" className={`teacher-sidebar fixed left-0 top-0 h-screen w-[260px] bg-white border-r border-slate-200 shadow-sm flex flex-col py-6 z-50 transition-transform duration-300 ease-in-out lg:translate-x-0 ${
         isOpen ? 'translate-x-0' : '-translate-x-full'
       }`}>
         {/* Brand Header */}

@@ -1,18 +1,30 @@
 const { reportError } = require('./logger');
 const makeWASocket = require('@whiskeysockets/baileys').default;
-const { DisconnectReason, Browsers } = require('@whiskeysockets/baileys');
+const { DisconnectReason, Browsers, fetchLatestWaWebVersion } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 const QRCode = require('qrcode');
 const { useMongoDBAuthState } = require('./whatsappAuthHelper');
 const WhatsAppSession = require('../models/WhatsAppSession');
 
-// Keep track of active sockets, statuses, and QR codes in-memory
-const activeSockets = {};
-const sessionStatuses = {}; // 'disconnected' | 'connecting' | 'connected'
-const qrCodes = {};
-const connectedPhones = {};
-const reconnectTimers = {};
-const isInitializing = {};
+// A connection (or a QR code) must be ready within this time, retries included. After that the
+// saved credentials are deleted and the teacher is asked to reconnect.
+const LOAD_LIMIT_MS = 8000;
+const RETRY_DELAY_MS = 1000;
+const VERSION_TIMEOUT_MS = 2500;
+const VERSION_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+// In-memory state per teacher. `problem` is set when the teacher has to press Reconnect:
+// 'expired' (saved link removed) or 'unreachable' (WhatsApp gave no QR code in time).
+const sessions = new Map();
+
+const getSession = (teacherId) => {
+  const id = teacherId.toString();
+  if (!sessions.has(id)) {
+    sessions.set(id, { id, status: 'idle', attempt: 0, sock: null, creds: null, qrCode: null, phone: null,
+      problem: null, deadline: null, retry: null, saving: null, wiping: null });
+  }
+  return sessions.get(id);
+};
 
 // Create a Pino logger locked to 'error' level to avoid terminal flooding
 const baileysLogger = pino({ level: 'error',
@@ -21,212 +33,219 @@ const baileysLogger = pino({ level: 'error',
     code: typeof error?.code === 'number' ? error.code : undefined }) },
 });
 
-/**
- * Initialize a WhatsApp session for a specific teacher
- */
-const initWhatsAppSession = async (teacherId) => {
-  const teacherIdStr = teacherId.toString();
-
-  // Prevent duplicate concurrent initialization calls for the same teacher
-  if (isInitializing[teacherIdStr]) {
-    return activeSockets[teacherIdStr] || null;
+// WhatsApp refuses outdated web versions with code 405, including the one bundled with Baileys
+// once it ages. Use the live version, falling back to the last known or bundled one.
+let knownVersion = null;
+let versionCheckedAt = 0;
+async function currentVersion() {
+  if (knownVersion && Date.now() - versionCheckedAt < VERSION_MAX_AGE_MS) return knownVersion;
+  const latest = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(VERSION_TIMEOUT_MS) });
+  if (latest.isLatest) {
+    knownVersion = latest.version;
+    versionCheckedAt = Date.now();
+  } else {
+    reportError(latest.error, 'whatsapp_version_lookup_failed');
   }
+  return knownVersion;
+}
 
-  // If already connected, return active socket
-  if (activeSockets[teacherIdStr] && sessionStatuses[teacherIdStr] === 'connected') {
-    return activeSockets[teacherIdStr];
-  }
+function clearTimers(session) {
+  clearTimeout(session.deadline);
+  clearTimeout(session.retry);
+  session.deadline = null;
+  session.retry = null;
+}
 
-  // Clear any existing reconnect timer
-  if (reconnectTimers[teacherIdStr]) {
-    clearTimeout(reconnectTimers[teacherIdStr]);
-    delete reconnectTimers[teacherIdStr];
-  }
+// Drop the current socket. Raising `attempt` makes every late event from it be ignored.
+function detachSocket(session) {
+  const { sock } = session;
+  session.attempt += 1;
+  session.sock = null;
+  session.creds = null;
+  session.qrCode = null;
+  session.phone = null;
+  return sock;
+}
 
-  isInitializing[teacherIdStr] = true;
-  sessionStatuses[teacherIdStr] = 'connecting';
+function endSocket(sock) {
+  if (!sock) return;
+  try { sock.end(undefined); } catch { /* Already closed. */ }
+}
+
+// Stop, delete the saved credentials, and wait for the teacher to reconnect.
+async function requireReconnect(session, problem) {
+  clearTimers(session);
+  endSocket(detachSocket(session));
+  session.status = 'idle';
+  session.problem = problem;
+  const wiping = WhatsAppSession.deleteOne({ teacherId: session.id })
+    .then(() => console.log(`WhatsApp credentials removed for teacher ${session.id} (${problem}).`))
+    .catch((error) => reportError(error, 'failed_to_delete_session_record_for_teacher'));
+  session.wiping = wiping;
+  await wiping;
+  if (session.wiping === wiping) session.wiping = null;
+}
+
+// One deadline covers the whole load; retries do not extend it.
+function beginLoading(session) {
+  session.status = 'connecting';
+  session.problem = null;
+  session.deadline ||= setTimeout(() => {
+    // A teacher without a linked phone has nothing that could have expired.
+    const problem = session.creds && !session.creds.me ? 'unreachable' : 'expired';
+    console.log(`WhatsApp did not load within ${LOAD_LIMIT_MS / 1000}s for teacher ${session.id}.`);
+    requireReconnect(session, problem);
+  }, LOAD_LIMIT_MS);
+}
+
+function scheduleRetry(session, delay) {
+  clearTimeout(session.retry);
+  session.retry = setTimeout(() => {
+    session.retry = null;
+    openSocket(session);
+  }, delay);
+}
+
+async function openSocket(session) {
+  endSocket(detachSocket(session));
+  const { attempt } = session;
+  const isCurrent = () => session.attempt === attempt;
 
   try {
-    // If an existing socket reference exists, clean up listeners safely
-    if (activeSockets[teacherIdStr]) {
-      try {
-        activeSockets[teacherIdStr].ev.removeAllListeners();
-        activeSockets[teacherIdStr].end(undefined);
-      } catch (e) {
-        // Ignore socket end errors on stale refs
-      }
-      delete activeSockets[teacherIdStr];
-    }
-
-    const { state, saveCreds } = await useMongoDBAuthState(teacherIdStr);
+    // Finish pending writes first, so a new link is neither read half-saved nor deleted.
+    await Promise.all([session.wiping, session.saving]);
+    const [{ state, saveCreds }, version] = await Promise.all([useMongoDBAuthState(session.id), currentVersion()]);
+    if (!isCurrent()) return;
 
     const sock = makeWASocket({
+      ...(version ? { version } : {}),
       logger: baileysLogger,
       auth: state,
-      printQRInTerminal: false,
       browser: Browsers.ubuntu('Chrome'), // Stable browser signature
       syncFullHistory: false,
       markOnlineOnConnect: false,
       keepAliveIntervalMs: 30000,
-      connectTimeoutMs: 60000,
+      connectTimeoutMs: LOAD_LIMIT_MS,
       defaultQueryTimeoutMs: undefined,
     });
+    session.sock = sock;
+    session.creds = state.creds;
 
-    activeSockets[teacherIdStr] = sock;
-
-    // Bind credentials update event
-    sock.ev.on('creds.update', saveCreds);
-
-    sock.ev.on('connection.update', async (update) => {
-      const { connection, lastDisconnect, qr } = update;
-
-      if (qr) {
-        try {
-          qrCodes[teacherIdStr] = await QRCode.toDataURL(qr);
-          sessionStatuses[teacherIdStr] = 'disconnected'; // Ready for QR scan
-        } catch (err) {
-          reportError(err, 'error_generating_qr_code_for_teacher');
-        }
-      }
-
-      if (connection === 'connecting') {
-        sessionStatuses[teacherIdStr] = 'connecting';
-      }
-
-      if (connection === 'open') {
-        sessionStatuses[teacherIdStr] = 'connected';
-        qrCodes[teacherIdStr] = null;
-
-        const jid = sock.user?.id || '';
-        const rawPhone = jid.split(':')[0] || jid.split('@')[0];
-        connectedPhones[teacherIdStr] = rawPhone;
-        console.log(`WhatsApp session opened successfully for teacher ${teacherIdStr}`);
-      }
-
-      if (connection === 'close') {
-        const error = lastDisconnect?.error;
-        const statusCode = error?.output?.statusCode || error?.output?.payload?.statusCode;
-
-        console.log(`WhatsApp connection closed for teacher ${teacherIdStr}. Status code: ${statusCode}`);
-
-        if (activeSockets[teacherIdStr] === sock) {
-          delete activeSockets[teacherIdStr];
-        }
-
-        const isLoggedOut =
-          statusCode === DisconnectReason.loggedOut ||
-          statusCode === 401 ||
-          statusCode === 403;
-
-        if (isLoggedOut) {
-          console.error(`WhatsApp session logged out for teacher ${teacherIdStr} (code ${statusCode}). Wiping MongoDB session keys...`);
-          sessionStatuses[teacherIdStr] = 'disconnected';
-          qrCodes[teacherIdStr] = null;
-          delete connectedPhones[teacherIdStr];
-
-          try {
-            await WhatsAppSession.deleteOne({ teacherId: teacherIdStr });
-            console.log(`Cleaned up logged out MongoDB session for teacher ${teacherIdStr}`);
-          } catch (dbErr) {
-            reportError(dbErr, 'failed_to_delete_session_record_for_teacher');
-          }
-        } else {
-          // Automatic reconnection for transient disconnects (428, 408, 515, etc.)
-          console.log(`Reconnecting WhatsApp session for teacher ${teacherIdStr} in 3 seconds...`);
-          sessionStatuses[teacherIdStr] = 'connecting';
-
-          reconnectTimers[teacherIdStr] = setTimeout(() => {
-            delete reconnectTimers[teacherIdStr];
-            initWhatsAppSession(teacherIdStr).catch((err) => {
-              reportError(err, 'reconnection_failed_for_teacher');
-            });
-          }, 3000);
-        }
-      }
+    sock.ev.on('creds.update', () => {
+      if (isCurrent()) session.saving = Promise.resolve(session.saving).then(saveCreds);
     });
-
-    return sock;
+    sock.ev.on('connection.update', (update) => {
+      if (isCurrent()) handleUpdate(session, isCurrent, update)
+        .catch((error) => reportError(error, 'whatsapp_connection_update_failed'));
+    });
   } catch (error) {
     reportError(error, 'failed_to_initialize_whatsapp_session_for_teacher');
-    sessionStatuses[teacherIdStr] = 'disconnected';
-    throw error;
-  } finally {
-    isInitializing[teacherIdStr] = false;
+    if (isCurrent()) scheduleRetry(session, RETRY_DELAY_MS); // The deadline ends this.
   }
+}
+
+async function handleUpdate(session, isCurrent, { connection, lastDisconnect, qr }) {
+  if (qr) {
+    const image = await QRCode.toDataURL(qr);
+    if (!isCurrent()) return;
+    clearTimers(session); // Scanning is up to the teacher, so it is not timed.
+    session.qrCode = image;
+    session.status = 'disconnected';
+  }
+
+  if (connection === 'open') {
+    clearTimers(session);
+    const jid = session.sock.user?.id || '';
+    session.status = 'connected';
+    session.qrCode = null;
+    session.phone = jid.split(':')[0] || jid.split('@')[0];
+    console.log(`WhatsApp session opened successfully for teacher ${session.id}`);
+  }
+
+  if (connection === 'close') {
+    const code = lastDisconnect?.error?.output?.statusCode;
+    console.log(`WhatsApp connection closed for teacher ${session.id}. Status code: ${code}`);
+
+    if (code === DisconnectReason.loggedOut || code === DisconnectReason.forbidden) {
+      await requireReconnect(session, 'expired');
+      return;
+    }
+    if (session.qrCode && !session.creds.me) {
+      // Nobody scanned the QR code. The next status check from an open page starts a new one.
+      clearTimers(session);
+      endSocket(detachSocket(session));
+      session.status = 'idle';
+      return;
+    }
+    if (code === 405) versionCheckedAt = 0;
+    endSocket(detachSocket(session));
+    beginLoading(session);
+    // WhatsApp asks for an immediate restart right after a QR code is scanned.
+    scheduleRetry(session, code === DisconnectReason.restartRequired ? 0 : RETRY_DELAY_MS);
+  }
+}
+
+const describe = (session) => ({
+  status: session.status === 'idle' ? 'disconnected' : session.status,
+  qrCode: session.qrCode,
+  phone: session.phone,
+  needsReconnect: Boolean(session.problem),
+  problem: session.problem,
+});
+
+/**
+ * Start connecting, also after a failure. Does nothing while a connection or QR code is active.
+ */
+const connectSession = (teacherId) => {
+  const session = getSession(teacherId);
+  if (session.status === 'idle') {
+    beginLoading(session);
+    openSocket(session);
+  }
+  return describe(session);
 };
 
 /**
- * Get the status of a teacher's WhatsApp connection
+ * Get the status of a teacher's WhatsApp connection. Loads a saved session on first use, but
+ * never restarts a failed one by itself: that is the teacher's decision.
  */
 const getSessionStatus = (teacherId) => {
-  const teacherIdStr = teacherId.toString();
-
-  // Lazy initialization: if session does not exist in memory, spin it up in the background
-  if (
-    !activeSockets[teacherIdStr] &&
-    sessionStatuses[teacherIdStr] !== 'connecting' &&
-    !isInitializing[teacherIdStr] &&
-    !reconnectTimers[teacherIdStr]
-  ) {
-    initWhatsAppSession(teacherIdStr).catch((err) => {
-      reportError(err, 'lazy_init_failed_for_teacher');
-    });
-  }
-
-  return {
-    status: sessionStatuses[teacherIdStr] || 'disconnected',
-    qrCode: qrCodes[teacherIdStr] || null,
-    phone: connectedPhones[teacherIdStr] || null,
-  };
+  const session = getSession(teacherId);
+  return session.problem ? describe(session) : connectSession(teacherId);
 };
 
 /**
  * Safely disconnect WhatsApp, logout, and remove DB credentials
  */
 const disconnectSession = async (teacherId) => {
-  const teacherIdStr = teacherId.toString();
-
-  if (reconnectTimers[teacherIdStr]) {
-    clearTimeout(reconnectTimers[teacherIdStr]);
-    delete reconnectTimers[teacherIdStr];
-  }
-
-  const sock = activeSockets[teacherIdStr];
-  if (sock) {
-    try {
-      sock.ev.removeAllListeners();
-      await sock.logout();
-      sock.end(undefined);
-    } catch (err) {
-      reportError(err, 'error_logging_out_baileys_socket_for_teacher');
-      try {
-        sock.end(undefined);
-      } catch {}
+  const session = getSession(teacherId);
+  clearTimers(session);
+  const sock = detachSocket(session);
+  session.status = 'disconnected'; // Not idle yet: status checks must not reconnect meanwhile.
+  session.problem = null;
+  try {
+    if (sock) {
+      try { await sock.logout(); }
+      catch (error) { reportError(error, 'error_logging_out_baileys_socket_for_teacher'); }
+      endSocket(sock);
     }
+    await session.saving;
+    await WhatsAppSession.deleteOne({ teacherId: session.id });
+    console.log(`WhatsApp credentials deleted and session cleaned up for teacher ${session.id}`);
+  } finally {
+    session.status = 'idle';
   }
-
-  // Cleanup in-memory records
-  delete activeSockets[teacherIdStr];
-  sessionStatuses[teacherIdStr] = 'disconnected';
-  delete qrCodes[teacherIdStr];
-  delete connectedPhones[teacherIdStr];
-
-  // Delete credentials from MongoDB
-  await WhatsAppSession.deleteOne({ teacherId: teacherIdStr });
-  console.log(`WhatsApp credentials deleted and session cleaned up for teacher ${teacherIdStr}`);
 };
 
 /**
  * Get active Baileys socket for a teacher
  */
-const getWhatsAppSocket = (teacherId) => {
-  return activeSockets[teacherId.toString()] || null;
-};
+const getWhatsAppSocket = (teacherId) => sessions.get(teacherId.toString())?.sock || null;
 
 module.exports = {
-  initWhatsAppSession,
+  LOAD_LIMIT_MS,
+  connectSession,
   getSessionStatus,
   disconnectSession,
   getWhatsAppSocket,
 };
-

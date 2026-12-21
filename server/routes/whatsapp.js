@@ -1,7 +1,7 @@
 const { reportError } = require('../utils/logger');
 const express = require('express');
 const auth = require('../middleware/auth');
-const { getSessionStatus, disconnectSession } = require('../utils/whatsappManager');
+const { getSessionStatus, connectSession, disconnectSession } = require('../utils/whatsappManager');
 
 const router = express.Router();
 
@@ -26,6 +26,19 @@ router.get('/status', (req, res) => {
   } catch (error) {
     reportError(error, 'fetch_whatsapp_status_error', req);
     res.status(500).json({ message: 'Server error retrieving WhatsApp status.' });
+  }
+});
+
+/**
+ * POST /api/teacher/whatsapp/connect
+ * Starts a new connection after the saved one expired or could not be loaded in time.
+ */
+router.post('/connect', (req, res) => {
+  try {
+    res.json(connectSession(req.userId));
+  } catch (error) {
+    reportError(error, 'connect_whatsapp_error', req);
+    res.status(500).json({ message: 'Server error starting WhatsApp.' });
   }
 });
 

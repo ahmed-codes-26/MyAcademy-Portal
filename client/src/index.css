@@ -241,6 +241,18 @@ select option { background: var(--color-surface); color: var(--color-text-primar
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 
+/* Teacher side panel: the state is set on <html> by utils/sidebarState.js. Laptop and up only. */
+@media (min-width: 1024px) {
+  .teacher-content { padding-left: 260px; transition: padding-left 220ms ease-in-out; }
+  .teacher-content > :is(header, .teacher-topbar) { transition: padding-left 220ms ease-in-out; }
+  .teacher-sidebar { transition: translate 220ms ease-in-out, visibility 220ms; }
+  .teacher-sidebar-toggle { top: 32px; left: 212px; transition: left 220ms ease-in-out, top 220ms ease-in-out, color 150ms ease, background-color 150ms ease; }
+  html[data-sidebar=collapsed] .teacher-content { padding-left: 0; }
+  html[data-sidebar=collapsed] .teacher-content > :is(header, .teacher-topbar) { padding-left: 64px; }
+  html[data-sidebar=collapsed] .teacher-sidebar { translate: -100% 0; visibility: hidden; }
+  html[data-sidebar=collapsed] .teacher-sidebar-toggle { top: 16px; left: 20px; }
+}
+
 .notes-repository { border-top: 1px solid #e2e8f0; padding-top: 24px; }
 @media (min-width: 1024px) {
   .notes-upload-layout { height: calc(100dvh - 112px); min-height: 0; animation: none; align-items: start; column-gap: 48px; }

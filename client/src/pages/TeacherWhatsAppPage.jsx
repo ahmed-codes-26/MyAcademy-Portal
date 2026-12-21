@@ -10,12 +10,22 @@ export default function TeacherWhatsAppPage() {
   const [status, setStatus] = useState('disconnected'); // 'disconnected' | 'connecting' | 'connected'
   const [qrCode, setQrCode] = useState(null);
   const [phone, setPhone] = useState(null);
+  const [problem, setProblem] = useState(null); // null | 'expired' | 'unreachable'
+  const [reconnecting, setReconnecting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [disconnecting, setDisconnecting] = useState(false);
 
   const toast = useToast();
   const pendingStatus = useRef(null);
   const [statusError, setStatusError] = useState('');
+
+  const applyStatus = useCallback((data) => {
+    setStatus(data.status);
+    setQrCode(data.qrCode);
+    setPhone(data.phone);
+    setProblem(data.problem || null);
+    setStatusError('');
+  }, []);
 
   // Bound each check and avoid overlapping polling requests.
   const fetchStatus = useCallback(async (showLoader = false) => {
@@ -24,28 +34,41 @@ export default function TeacherWhatsAppPage() {
     pendingStatus.current = controller;
     if (showLoader) setLoading(true);
     try {
-      const res = await api.get('/teacher/whatsapp/status', { timeout: 10000, signal: controller.signal });
-      setStatus(res.data.status);
-      setQrCode(res.data.qrCode);
-      setPhone(res.data.phone);
-      setStatusError('');
+      const res = await api.get('/teacher/whatsapp/status', { timeout: 8000, signal: controller.signal });
+      applyStatus(res.data);
     } catch {
       if (!controller.signal.aborted) setStatusError('The connection check is taking too long. Please retry.');
     } finally {
       if (pendingStatus.current === controller) pendingStatus.current = null;
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, []);
+  }, [applyStatus]);
 
+  const pollDelay = status === 'connected' || problem ? 15000 : qrCode ? 2000 : 1000;
   useEffect(() => {
-    fetchStatus(true);
-    const interval = setInterval(() => fetchStatus(false), status === 'connected' ? 15000 : 2000);
+    fetchStatus();
+    const interval = setInterval(fetchStatus, pollDelay);
     return () => {
       clearInterval(interval);
       pendingStatus.current?.abort();
       pendingStatus.current = null;
     };
-  }, [fetchStatus, status]);
+  }, [fetchStatus, pollDelay]);
+
+  const handleReconnect = async () => {
+    // A check already in flight still carries the old state.
+    pendingStatus.current?.abort();
+    pendingStatus.current = null;
+    setReconnecting(true);
+    try {
+      const res = await api.post('/teacher/whatsapp/connect', {}, { timeout: 8000 });
+      applyStatus(res.data);
+    } catch {
+      toast.error('Could not start WhatsApp. Please try again.');
+    } finally {
+      setReconnecting(false);
+    }
+  };
 
   // Trigger manual disconnect/logout
   const handleDisconnect = async () => {
@@ -60,6 +83,7 @@ export default function TeacherWhatsAppPage() {
       setStatus('disconnected');
       setQrCode(null);
       setPhone(null);
+      setProblem(null);
       // Immediately trigger a status check to start generating a new QR code
       fetchStatus(false);
     } catch {
@@ -75,7 +99,7 @@ export default function TeacherWhatsAppPage() {
       <TeacherSidebar />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-[260px] max-w-full">
+      <div className="flex-1 flex flex-col min-w-0 teacher-content max-w-full">
         {/* Mobile Header */}
         <MobileHeader />
 
@@ -176,16 +200,41 @@ export default function TeacherWhatsAppPage() {
                   <div className="space-y-4 py-8">
                     <Loader2 className="w-10 h-10 animate-spin text-amber-500 mx-auto" />
                     <div className="space-y-1">
-                      <h4 className="text-sm font-bold text-slate-800">Starting WhatsApp Socket</h4>
+                      <h4 className="text-sm font-bold text-slate-800">Connecting to WhatsApp</h4>
                       <p className="text-xs text-slate-400 max-w-xs mx-auto">
-                        Setting up a secure instance in the cloud. This might take a few moments...
+                        This takes up to 8 seconds. If your saved link no longer works, you will be asked to reconnect.
                       </p>
                     </div>
                   </div>
                 )}
 
+                {/* State: the saved link was removed, or WhatsApp could not be reached */}
+                {status === 'disconnected' && problem && (
+                  <div className="space-y-6 py-4" role="alert">
+                    <div className="space-y-2">
+                      <h3 className="text-lg font-bold text-slate-800">
+                        {problem === 'expired' ? 'Please reconnect WhatsApp' : 'Could not reach WhatsApp'}
+                      </h3>
+                      <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
+                        {problem === 'expired'
+                          ? 'Your saved WhatsApp link expired or did not load in time, so it was removed. Reconnect to get a new QR code.'
+                          : 'WhatsApp did not send a QR code in time. Check the internet connection and try again.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={reconnecting}
+                      onClick={handleReconnect}
+                      className="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs py-3 rounded-lg flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-95 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${reconnecting ? 'animate-spin' : ''}`} />
+                      {problem === 'expired' ? 'Reconnect WhatsApp' : 'Try again'}
+                    </button>
+                  </div>
+                )}
+
                 {/* State C: Disconnected - QR Scan screen */}
-                {status === 'disconnected' && (
+                {status === 'disconnected' && !problem && (
                   <div className="space-y-6">
                     {qrCode ? (
                       <div className="space-y-6">

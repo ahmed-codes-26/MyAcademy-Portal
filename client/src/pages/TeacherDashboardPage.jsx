@@ -83,7 +83,7 @@ export default function TeacherDashboardPage() {
       <TeacherSidebar />
 
       {/* Main Container */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-[260px] max-w-full">
+      <div className="flex-1 flex flex-col min-w-0 teacher-content max-w-full">
         {/* Mobile Header */}
         <MobileHeader />
 
