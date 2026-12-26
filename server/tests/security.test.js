@@ -1282,6 +1282,31 @@ test('batch generation verifies rates and ownership, freezes monthly charges and
   assert.equal(stats.body[0].feeState, 'Partly paid');
 });
 
+test('a paid month stays paid across views when an earlier charge is overdue', async () => {
+  const { month, year } = currentBillingPeriod();
+  const prior = new Date(Date.UTC(year, month - 1, 1));
+  const earlier = { month: prior.getUTCMonth(), year: prior.getUTCFullYear() };
+  await Student.updateOne({ _id: ids.student }, { enrollmentDate: prior });
+  await FeeCharge.create({ student: ids.student, ...earlier, amountPaisa: 500000,
+    paidPaisa: 100000, dueDate: prior.toISOString().slice(0, 10) });
+  await FeePayment.create({ student: ids.student, teacher: ids.teacher, month, year, status: 'submitted' });
+  const query = '?month=' + month + '&year=' + year;
+  const row = (await request('/fees' + query, { role: 'teacher' })).body[0];
+  const { fee } = (await request('/student/dashboard', { role: 'student' })).body;
+  const stats = (await request('/teacher/stats/class' + query, { role: 'teacher' })).body[0];
+  assert.equal(stats.feeState, 'Paid');
+  assert.equal(row.status, 'submitted');
+  assert.equal(fee.status, 'PAID');
+  for (const view of [row, fee]) {
+    assert.equal(view.state, 'Paid');
+    assert.equal(view.previousOverduePaisa, 400000);
+    assert.equal(view.previousPaisa, 400000);
+    assert.equal(view.totalPaisa, 400000);
+  }
+  const before = await request('/fees?month=' + earlier.month + '&year=' + earlier.year, { role: 'teacher' });
+  assert.equal(before.body[0].state, 'Overdue');
+});
+
 test('recurring tuition starts at enrollment, skips paid periods and applies a collection oldest first', async () => {
   const { month, year } = currentBillingPeriod();
   const start = new Date(Date.UTC(year, month - 2, 1));
@@ -1317,6 +1342,8 @@ test('recurring tuition starts at enrollment, skips paid periods and applies a c
   const dashboard = (await request('/student/dashboard', { role: 'student' })).body;
   assert.equal(dashboard.fee.previousPaisa, 500000);
   assert.equal(dashboard.fee.totalPaisa, 800000);
+  assert.equal(dashboard.fee.state, 'Partly paid');
+  assert.equal(dashboard.fee.previousOverduePaisa, 500000);
   assert.equal((await roster()).totalPaisa, 800000);
 });
 

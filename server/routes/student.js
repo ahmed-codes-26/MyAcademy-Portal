@@ -90,7 +90,7 @@ router.get('/dashboard', async (req, res) => {
     const feeHistory = await fees.personalLedger(student);
     const bill = (await fees.monthly([student], currentMonth - 1, currentYear)).get(String(studentId));
     const previous = feeHistory.filter(entry => entry.year * 12 + entry.month < currentYear * 12 + currentMonth - 1);
-    const previousPaisa = previous.reduce((sum, entry) => sum + entry.balancePaisa, 0);
+    const { previousPaisa, previousOverduePaisa } = fees.previousDues(previous);
     const balance = bill.chargeId ? bill.balancePaisa : 0;
 
     // 3. Attendance Trend Data (grouped by date)
@@ -148,10 +148,9 @@ router.get('/dashboard', async (req, res) => {
       fee: {
         amount: (bill.chargeId || bill.status === 'submitted' ? bill.amountPaisa : 0) / 100,
         paidAmount: bill.paidPaisa / 100, balance: balance / 100,
-        previousPaisa, totalPaisa: previousPaisa + balance,
+        previousPaisa, previousOverduePaisa, totalPaisa: previousPaisa + balance,
         status: bill.status === 'submitted' ? 'PAID' : 'PENDING',
-        state: previous.some(entry => entry.state === 'Overdue') ? 'Overdue'
-          : bill.chargeId || bill.status === 'submitted' ? bill.state : 'No fee',
+        state: bill.chargeId || bill.status === 'submitted' ? bill.state : 'No fee',
         dueDate: bill.dueDate, lastPaidDate: bill.lastPaidDate, history: feeHistory,
       },
       attendanceTrends,

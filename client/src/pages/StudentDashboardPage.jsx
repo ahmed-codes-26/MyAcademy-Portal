@@ -384,19 +384,21 @@ export default function StudentDashboardPage() {
             <div className="flex justify-between items-start mb-4">
               <div className="flex items-center gap-2">
                 <Wallet className="w-5 h-5 text-amber-500" />
-                <h2 className="text-base font-bold text-slate-900">Fee status</h2>
+                <h2 className="text-base font-bold text-slate-900">Monthly fee status</h2>
               </div>
               <FeeState state={fee.state} />
             </div>
             <div>
               <p className="text-xs font-semibold text-slate-500">
                 {viewMode === 'monthly' ? MONTH_NAMES[selectedMonth - 1] + ' ' + selectedYear : 'Current month'}
-                {fee.dueDate && ' / Due ' + fee.dueDate}
+                {fee.dueDate && fee.state !== 'Paid' && ' / Due ' + fee.dueDate}
               </p>
               <p className="mt-1 text-2xl font-black text-slate-900">{money(fee.totalPaisa)} outstanding</p>
               <p className="mt-1 text-sm text-slate-600">
                 {money(Math.round(fee.paidAmount * 100))} paid of {money(Math.round(fee.amount * 100))} this month
-                {fee.previousPaisa > 0 && <span className="block mt-1 text-rose-700">Previous dues {money(fee.previousPaisa)}</span>}
+                {fee.previousPaisa > 0 && <span className="block mt-1">Previous dues {money(fee.previousPaisa)}
+                  {fee.previousOverduePaisa > 0 && <span className="text-rose-700"> ({money(fee.previousOverduePaisa)} overdue)</span>}
+                </span>}
               </p>
             </div>
             <details className="mt-4 border-t border-slate-100 pt-3">

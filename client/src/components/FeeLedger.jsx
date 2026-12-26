@@ -73,8 +73,9 @@ function LedgerDialog({ row, year, month, close, refresh }) {
         <div className="flex justify-between"><span>Monthly fee</span><strong>{money(row.amountPaisa)}</strong></div>
         <div className="flex justify-between"><span>Paid this month</span><strong>{money(row.paidPaisa)}</strong></div>
         <div className="flex justify-between"><span>Previous dues</span><strong>{money(row.previousPaisa)}</strong></div>
+        {row.previousOverduePaisa > 0 && <p className="text-xs text-rose-700">Includes {money(row.previousOverduePaisa)} overdue from earlier months</p>}
         <div className="flex justify-between border-t border-slate-200 pt-2 font-semibold"><span>Total payable</span><strong>{money(row.totalPaisa)}</strong></div>
-        {row.dueDate && <p className="text-xs text-slate-500">Due {row.dueDate}</p>}
+        {row.dueDate && row.state !== 'Paid' && <p className="text-xs text-slate-500">Due {row.dueDate}</p>}
       </div>
       {(pay || reversal) && <form key={reversal?._id || 'record'} onSubmit={save} className="mt-4">
         <fieldset disabled={saving} className="space-y-3 text-sm font-semibold">
@@ -176,7 +177,7 @@ export default function FeeLedger({ admin = false }) {
           <input type="search" value={search} onChange={e => setSearch(e.target.value)} aria-label="Search students"
             placeholder="Name or registration number" className={control + ' w-full sm:w-64'} />
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-            {filtered.length} students · {filtered.filter(r => r.state === 'Overdue').length} overdue
+            {filtered.length} students · {filtered.filter(r => r.state === 'Overdue').length} overdue for {months[month]}
             {canWrite && <FeeVisibilityButton visible={visible} onToggle={() => setVisible(!visible)} label="fee amounts" />}
           </div>
         </div>
@@ -185,7 +186,7 @@ export default function FeeLedger({ admin = false }) {
           : <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <tr>{['Student', ...(canWrite ? ['Monthly fee', 'Paid this month', 'Previous dues', 'Total payable'] : []), 'Status', 'Action'].map(label =>
+                <tr>{['Student', ...(canWrite ? ['Monthly fee', 'Paid this month', 'Previous dues', 'Total payable'] : []), 'Monthly status', 'Action'].map(label =>
                   <th key={label} className="px-4 py-3">{label}</th>)}</tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -193,9 +194,14 @@ export default function FeeLedger({ admin = false }) {
                   return <tr key={row._id} className="hover:bg-slate-50">
                     <td className="px-4 py-4 font-semibold text-slate-800">{row.name}<span className="block text-xs font-normal text-slate-500">{row.rollNumber}</span></td>
                     {canWrite && [row.amountPaisa, row.paidPaisa, row.previousPaisa, row.totalPaisa].map((amount, index) =>
-                      <td key={index} className="whitespace-nowrap px-4 py-4 tabular-nums text-slate-700">{visible ? money(amount) : '••••'}</td>)}
+                      <td key={index} className="whitespace-nowrap px-4 py-4 tabular-nums text-slate-700">
+                        {visible ? money(amount) : '••••'}
+                        {index === 2 && row.previousOverduePaisa > 0 && <span className="block text-xs text-rose-700">
+                          {visible ? money(row.previousOverduePaisa) + ' overdue' : 'Past due'}
+                        </span>}
+                      </td>)}
                     <td className="px-4 py-4"><FeeState state={row.state} />
-                      {row.dueDate && <span className="mt-1 block whitespace-nowrap text-xs text-slate-500">Due {row.dueDate}</span>}
+                      {row.dueDate && row.state !== 'Paid' && <span className="mt-1 block whitespace-nowrap text-xs text-slate-500">Due {row.dueDate}</span>}
                     </td>
                     <td className="px-4 py-4">{canWrite ? <button type="button" className={primary + ' whitespace-nowrap'}
                       onClick={() => setSelected(row._id)}>{row.totalPaisa ? 'Record payment' : 'View history'}</button> : 'View only'}</td>

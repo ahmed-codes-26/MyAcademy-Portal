@@ -84,6 +84,16 @@ async function personalLedger(student) {
   return history([...rows.values()].sort((a, b) => b.year - a.year || b.month - a.month), true);
 }
 
+// Carry older balances forward without changing the selected month's payment status.
+function previousDues(bills) {
+  let previousPaisa = 0, previousOverduePaisa = 0;
+  for (const bill of bills) {
+    previousPaisa += bill.balancePaisa;
+    if (bill.state === 'Overdue') previousOverduePaisa += bill.balancePaisa;
+  }
+  return { previousPaisa, previousOverduePaisa };
+}
+
 function scope(req) {
   return { active: { $ne: false }, ...(req.userRole === 'teacher' ? { assignedTeacher: req.userId } : {}) };
 }
@@ -109,13 +119,12 @@ async function roster(req) {
   const rows = students.map(s => {
     const row = map.get(String(s._id));
     row.previous ||= [];
-    row.previousPaisa = row.previous.reduce((total, bill) => total + bill.balancePaisa, 0);
+    Object.assign(row, previousDues(row.previous));
     row.totalPaisa = row.previousPaisa + (row.chargeId ? row.balancePaisa : 0);
     if (!row.chargeId && row.state !== 'Paid') {
       row.amountPaisa = row.balancePaisa = 0;
       row.state = billing.serial(row) > billing.current() ? 'Upcoming' : 'No fee';
     }
-    if (row.previous.some(bill => bill.state === 'Overdue')) row.state = 'Overdue';
     return { _id: s._id, name: s.name, rollNumber: s.rollNumber, canRecordFees,
       ...(canRecordFees ? row : { state: row.state, status: row.status }),
       ...(req.userRole === 'admin' && s.feesPaid > 0 ? { unallocatedPaisa: Math.round(s.feesPaid * 100) } : {}) };
@@ -301,4 +310,4 @@ async function write(req, action) {
   });
 }
 
-module.exports = { monthly, history, personalLedger, roster, write, generate, collect };
+module.exports = { monthly, history, personalLedger, previousDues, roster, write, generate, collect };
