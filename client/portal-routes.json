@@ -1,5 +1,5 @@
 [
-  "/login", "/portal", "/admin/dashboard", "/account",
+  "/login", "/portal", "/admin/dashboard", "/admin/fees", "/account",
   "/teacher/dashboard", "/teacher/attendance", "/teacher/fee", "/teacher/stats",
   "/teacher/notes", "/teacher/whatsapp", "/teacher/test-notes", "/student/dashboard"
 ]

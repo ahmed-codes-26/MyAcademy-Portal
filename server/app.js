@@ -38,7 +38,10 @@ function createApp(options = {}) {
   const proxy = options.trustProxy ?? process.env.TRUST_PROXY;
   if (proxy) app.set('trust proxy', /^\d+$/.test(proxy) ? Number(proxy) : proxy);
   app.use(helmet({
+    frameguard: { action: 'deny' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     contentSecurityPolicy: { directives: {
+      frameAncestors: ["'none'"], objectSrc: ["'none'"],
       imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com'],
       scriptSrc: ["'self'", ...structuredDataHashes, 'https://www.googletagmanager.com'],
       fontSrc: ["'self'"], connectSrc: ["'self'", ...allowedOrigins, 'https://www.google-analytics.com', 'https://region1.google-analytics.com', 'https://www.googletagmanager.com'],
@@ -70,13 +73,16 @@ function createApp(options = {}) {
     },
     credentials: true,
   }));
-  app.use('/api', apiLimiter);
+  app.use('/api', apiLimiter, require('cookie-parser')());
   app.use(express.json({ limit: '256kb' }));
   app.use(express.urlencoded({ extended: false, limit: '256kb', parameterLimit: 50 }));
   app.use(rejectQueryOperators);
+  app.use('/api', require('./middleware/session')(production), require('./middleware/access').enforce);
+  app.get('/api/auth/csrf', (req, res) => res.json({ csrfToken: req.issueCsrf() }));
 
   // API Routes
   app.use('/api/auth', authRoutes);
+  app.use('/api', require('./routes/fees').router);
   app.use('/api/admin', adminRoutes);
   app.use('/api/teachers', teachersCrudRoutes);
   app.use('/api/students', studentRoutes);

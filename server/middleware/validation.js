@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const objectId = (value) => typeof value === 'string' && /^[a-f\d]{24}$/i.test(value);
 const integer = (value, min, max) => (typeof value === 'string' || typeof value === 'number') &&
   /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)) && Number(value) >= min && Number(value) <= max;
@@ -16,6 +17,9 @@ function rejectQueryOperators(req, res, next) {
   if (unsafeKeys(req.query) || unsafeKeys(req.body)) {
     return res.status(400).json({ message: 'Invalid request fields.' });
   }
+  // Sanitize at the untrusted boundary, before server-owned query operators are added.
+  mongoose.sanitizeFilter(req.query);
+  mongoose.sanitizeFilter(req.body);
   next();
 }
 
@@ -31,7 +35,7 @@ function bodyFields(rules) {
     }
     for (const [field, value] of Object.entries(req.body)) {
       if (!Object.hasOwn(rules, field) || !rules[field](value)) {
-        return res.status(400).json({ message: `Invalid ${field}.` });
+        return res.status(400).json({ message: `Invalid ${Object.hasOwn(rules, field) ? field : "field"}.` });
       }
     }
     next();
@@ -39,16 +43,21 @@ function bodyFields(rules) {
 }
 
 const text = (max) => (value) => typeof value === 'string' && value.length <= max;
-const password = (value) => typeof value === 'string' && value.length >= 6 && Buffer.byteLength(value, 'utf8') <= 72;
-const money = (value) => ['string', 'number'].includes(typeof value) && String(value).trim() !== '' &&
+const password = (value) => typeof value === 'string' && value.trim().length >= 8 && Buffer.byteLength(value, 'utf8') <= 72;
+const phone = value => typeof value === 'string' && value.length <= 40 &&
+  (value === '' || (/^\+?[0-9 ()-]+$/.test(value) && /^\d{7,15}$/.test(value.replace(/\D/g, ''))));
+const money = (value) => ['string', 'number'].includes(typeof value) && /^\d{1,10}(?:\.\d{1,2})?$/.test(String(value)) &&
   Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 1e9;
-const enrollment = (value) => typeof value === 'string' && value.length <= 40 &&
-  Number.isFinite(Date.parse(value)) && dateOnly(value.slice(0, 10));
-const studentFields = { name: text(120), studentClass: (v) => typeof v === 'string' && /^\d{1,2}$/.test(v),
-  assignedTeacher: objectId, fees: money, feesPaid: money, phone: text(40), password, enrollmentDate: enrollment,
+const enrollment = dateOnly;
+const studentFields = { guardianName: text(120), guardianPhone: text(40),
+  guardianConsent: value => [true, false, 'true', 'false'].includes(value), email: text(254), name: text(120), studentClass: (v) => typeof v === 'string' && /^\d{1,2}$/.test(v),
+  assignedTeacher: objectId, fees: money, phone, password, enrollmentDate: enrollment,
   feeExempt: (value) => [true, false, 'true', 'false'].includes(value) };
-const teacherFields = { name: text(120), email: text(254), phone: text(40), batchName: text(120), password };
-const profileFields = { name: text(120), email: text(254), phone: text(40), password };
+const subjects = require('../../client/subjects.json');
+const teacherFields = { canRecordFees: value => typeof value === 'boolean',
+  subjects: value => Array.isArray(value) && value.length <= subjects.length &&
+    new Set(value).size === value.length && value.every(item => subjects.includes(item)), name: text(120), email: text(254), phone, batchName: text(120), password };
+const profileFields = { name: text(120), email: text(254), phone, password };
 
 function teacherQuery(req, res, next) {
   const { date, studentId, month, year } = req.query;

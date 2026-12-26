@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const { logger } = require('../utils/logger');
 
 const limiter = (limit, windowMs, extra = {}) => rateLimit({
@@ -12,16 +12,8 @@ const byUser = (req) => `${req.userRole}:${req.userId}`;
 const apiLimiter = limiter(10000, 15 * 60 * 1000, { skip: (req) => req.path === '/health' });
 const userLimiter = limiter(600, 15 * 60 * 1000, { keyGenerator: byUser });
 const uploadLimiter = limiter(20, 15 * 60 * 1000, { keyGenerator: byUser });
+const passwordChangeLimiter = limiter(5, 15 * 60 * 1000, { keyGenerator: byUser, skipSuccessfulRequests: true });
 const loginLimiter = limiter(50, 15 * 60 * 1000, { skipSuccessfulRequests: true });
-const accountLoginLimiter = limiter(10, 15 * 60 * 1000, {
-  skipSuccessfulRequests: true,
-  keyGenerator: (req) => {
-    const value = req.body?.identifier || req.body?.email;
-    return typeof value === 'string'
-      ? crypto.createHash('sha256').update(value.trim().toLowerCase()).digest('hex')
-      : ipKeyGenerator(req.ip);
-  },
-});
 const recoveryLimiter = limiter(5, 60 * 60 * 1000);
 
 function auditRequests(req, res, next) {
@@ -33,7 +25,7 @@ function auditRequests(req, res, next) {
         res.statusCode >= 400 || req.path.endsWith('/download')) {
       logger.info({ event: 'api_audit', requestId: req.requestId,
         actorId: req.userId?.toString(), role: req.userRole,
-        method: req.method, path: req.originalUrl.split('?')[0].slice(0, 200),
+        method: req.method, path: req.auditPath || 'unmatched',
         status: res.statusCode });
     }
   });
@@ -41,4 +33,4 @@ function auditRequests(req, res, next) {
 }
 
 module.exports = { apiLimiter, userLimiter, uploadLimiter, loginLimiter,
-  accountLoginLimiter, recoveryLimiter, auditRequests };
+  recoveryLimiter, passwordChangeLimiter, auditRequests };

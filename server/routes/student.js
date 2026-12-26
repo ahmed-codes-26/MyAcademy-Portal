@@ -3,12 +3,12 @@ const express = require('express');
 const auth = require('../middleware/auth');
 const Student = require('../models/Student');
 const Attendance = require('../models/Attendance');
-const FeePayment = require('../models/FeePayment');
-const { privateFeeFields, automaticallyPaid, currentBillingPeriod } = require('../utils/feePolicy');
+const fees = require('../services/fees');
+const { privateFeeFields, currentBillingPeriod } = require('../utils/feePolicy');
 const Note = require('../models/Note');
 const { attendancePercentage } = require('../utils/attendanceStats');
 const { integer } = require('../middleware/validation');
-const { classVariants } = require('../utils/noteAccess');
+const { studentNoteFilter } = require('../utils/noteAccess');
 const studentChartWindow = require('../utils/studentChartWindow');
 
 const router = express.Router();
@@ -32,7 +32,7 @@ router.get('/dashboard', async (req, res) => {
     const studentId = req.userId;
 
     // Load full student document with assigned teacher details
-    const student = await Student.findById(studentId, privateFeeFields).populate('assignedTeacher', 'name email batchName');
+    const student = await Student.findById(studentId, privateFeeFields).populate('assignedTeacher', 'name email batchName active');
     if (!student) {
       return res.status(404).json({ message: 'Student profile not found.' });
     }
@@ -87,31 +87,11 @@ router.get('/dashboard', async (req, res) => {
       }
     }
 
-    // 2. Fee Status & Payment History
-    // Check FeePayment collection for specific month record, or fall back to student model
-    const feeRecord = await FeePayment.findOne({
-      student: studentId,
-      month: currentMonth - 1, // Dashboard months are 1–12; FeePayment stores 0–11.
-      year: currentYear,
-    });
-
-    const feeAmount = student.fees || 0;
-    let feePaid = student.feesPaid || 0;
-    let feeStatus = feePaid >= feeAmount && feeAmount > 0 ? 'PAID' : 'PENDING';
-    let lastPaidDate = student.updatedAt;
-
-    if (feeRecord) {
-      const paid = feeRecord.status === 'submitted';
-      feeStatus = paid ? 'PAID' : 'PENDING';
-      feePaid = paid ? feeAmount : 0;
-      lastPaidDate = paid ? feeRecord.updatedAt : null;
-    }
-
-    if (automaticallyPaid(student, currentMonth - 1, currentYear)) {
-      feeStatus = 'PAID';
-      feePaid = feeAmount;
-      lastPaidDate = feeRecord?.status === 'submitted' ? feeRecord.updatedAt : null;
-    }
+    const feeHistory = await fees.personalLedger(student);
+    const bill = (await fees.monthly([student], currentMonth - 1, currentYear)).get(String(studentId));
+    const previous = feeHistory.filter(entry => entry.year * 12 + entry.month < currentYear * 12 + currentMonth - 1);
+    const previousPaisa = previous.reduce((sum, entry) => sum + entry.balancePaisa, 0);
+    const balance = bill.chargeId ? bill.balancePaisa : 0;
 
     // 3. Attendance Trend Data (grouped by date)
     const trendMap = {};
@@ -135,16 +115,10 @@ router.get('/dashboard', async (req, res) => {
       };
     }).filter((point) => chartWindow && point.date >= chartWindow.start && point.date <= chartWindow.end);
 
-    // 4. Complete study library — strict class-level filtering, grouped by subject in the UI.
-    const studentClasses = classVariants(student.studentClass);
-
-    let recentNotes = [];
-    if (studentClasses.length > 0) {
-      recentNotes = await Note.find({ class: { $in: studentClasses } })
-        .select('-fileUrl -publicId')
-        .populate('uploadedBy', 'name')
-        .sort({ createdAt: -1 }).lean();
-    }
+    const recentNotes = await Note.find(studentNoteFilter(student))
+      .select('-fileUrl -publicId')
+      .populate('uploadedBy', 'name')
+      .sort({ createdAt: -1 }).lean();
 
     res.json({
       student: {
@@ -172,10 +146,13 @@ router.get('/dashboard', async (req, res) => {
         streak,
       },
       fee: {
-        amount: feeAmount,
-        paidAmount: feePaid,
-        status: feeStatus,
-        lastPaidDate,
+        amount: (bill.chargeId || bill.status === 'submitted' ? bill.amountPaisa : 0) / 100,
+        paidAmount: bill.paidPaisa / 100, balance: balance / 100,
+        previousPaisa, totalPaisa: previousPaisa + balance,
+        status: bill.status === 'submitted' ? 'PAID' : 'PENDING',
+        state: previous.some(entry => entry.state === 'Overdue') ? 'Overdue'
+          : bill.chargeId || bill.status === 'submitted' ? bill.state : 'No fee',
+        dueDate: bill.dueDate, lastPaidDate: bill.lastPaidDate, history: feeHistory,
       },
       attendanceTrends,
       attendanceTrendWindow: chartWindow,

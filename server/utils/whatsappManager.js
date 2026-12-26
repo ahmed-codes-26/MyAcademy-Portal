@@ -131,6 +131,10 @@ async function openSocket(session) {
     session.sock = sock;
     session.creds = state.creds;
 
+    sock.ev.on('messages.update', updates => {
+      if (isCurrent()) require('../services/absenceAlerts').applyReceipts(session.id, updates)
+        .catch(error => reportError(error, 'absence_receipt_error'));
+    });
     sock.ev.on('creds.update', () => {
       if (isCurrent()) session.saving = Promise.resolve(session.saving).then(saveCreds);
     });
@@ -240,7 +244,10 @@ const disconnectSession = async (teacherId) => {
 /**
  * Get active Baileys socket for a teacher
  */
-const getWhatsAppSocket = (teacherId) => sessions.get(teacherId.toString())?.sock || null;
+const getWhatsAppSocket = (teacherId) => {
+  const session = sessions.get(teacherId.toString());
+  return session?.status === 'connected' ? session.sock : null;
+};
 
 module.exports = {
   LOAD_LIMIT_MS,

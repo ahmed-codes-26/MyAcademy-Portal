@@ -1,3 +1,5 @@
+> Historical verification for the earlier seven-day session design. See [the current security report](../SECURITY_REPORT.md) for the cookie migration, expiry and new tests.
+
 # Login sessions and WhatsApp reminders
 
 Implemented and verified October 24, 2026, using disposable local accounts/database and simulated WhatsApp connection states. No live credentials, sessions, or WhatsApp messages were used in testing.

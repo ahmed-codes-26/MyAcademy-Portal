@@ -1,112 +1,123 @@
+import portalStorage from '../utils/portalStorage';
 import { useState, useEffect, useCallback, useRef } from 'react';
-import api from '../api/axios';
+import { useToast } from './toast';
+import api, { sessionRequest } from '../api/axios';
 
 import { AuthContext } from './auth';
 
 export function AuthProvider({ children }) {
+  const toast = useToast();
   const [admin, setAdmin] = useState(null);
-  const [token, setToken] = useState(localStorage.getItem('token'));
   const [loading, setLoading] = useState(true);
-  const sessionEpoch = useRef(0);
-  const refreshing = useRef(null);
   const lastRefresh = useRef(0);
+  const epoch = useRef(0);
+  const lastActivity = useRef(Date.now());
+  const isAuthenticated = Boolean(admin);
 
-  const isAuthenticated = !!token && !!admin;
-
-  const refreshSession = useCallback(async () => {
-    if (refreshing.current) return refreshing.current;
-    const savedToken = localStorage.getItem('token');
-    if (!savedToken) return;
-    const epoch = sessionEpoch.current;
-    const pending = (async () => {
-      const res = await api.post('/auth/refresh', {});
-      // Never let an in-flight refresh undo logout or replace a newer login/password-change token.
-      if (sessionEpoch.current !== epoch || localStorage.getItem('token') !== savedToken) return;
-      localStorage.setItem('token', res.data.token);
-      setAdmin(res.data.admin);
-      setToken(res.data.token);
-      lastRefresh.current = Date.now();
-    })();
-    refreshing.current = pending;
-    try { await pending; }
-    finally { if (refreshing.current === pending) refreshing.current = null; }
+  const setSession = useCallback((account) => {
+    epoch.current++;
+    setAdmin(account);
+    lastRefresh.current = Date.now();
+    lastActivity.current = Date.now();
+    if (account) portalStorage.setItem('portalSession', String(Date.now()));
+    else portalStorage.removeItem('portalSession');
   }, []);
 
-  // Returning to the portal renews the validated session for another seven days.
   useEffect(() => {
-    const initAuth = async () => {
-      const savedToken = localStorage.getItem('token');
-      if (!savedToken) {
-        setLoading(false);
-        return;
-      }
+    portalStorage.removeItem('token');
+    portalStorage.removeItem('admin');
+    let active = true;
+    const request = api.interceptors.request.use(config => {
+      config.sessionEpoch = epoch.current;
+      return config;
+    });
+    const response = api.interceptors.response.use(undefined, error => {
+      if (error.response?.status === 401 && error.config?.sessionEpoch === epoch.current &&
+          error.config.url !== '/auth/login') setSession(null);
+      return Promise.reject(error);
+    });
 
+    const renew = async () => {
+      const current = epoch.current;
       try {
-        await refreshSession();
-      } catch (error) {
-        if (error.response?.status === 401 && !localStorage.getItem('token')) {
-          setToken(null);
-          setAdmin(null);
-        }
+        await sessionRequest(async () => {
+          if (!active || epoch.current !== current) return;
+          const { data } = await api.post('/auth/refresh');
+          if (!active || epoch.current !== current) return;
+          setAdmin(data.admin);
+          lastRefresh.current = Date.now();
+        });
+      } catch {
+        // Only a confirmed 401 ends a session during a network interruption.
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
-
-    initAuth();
-  }, [refreshSession]);
-
-  useEffect(() => {
-    const renew = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastRefresh.current >= 60000) {
-        refreshSession().catch(() => {}); // The shared 401 handler expires invalid sessions.
-      }
+    renew();
+    const recordActivity = () => { lastActivity.current = Date.now(); };
+    const onFocus = () => {
+      recordActivity();
+      if (document.visibilityState === 'visible' && Date.now() - lastRefresh.current >= 60000) renew();
     };
-    const storage = (event) => {
-      if (event.key === 'token' && !event.newValue) {
-        sessionEpoch.current++;
-        setToken(null); setAdmin(null);
-      }
+    const storage = event => {
+      if (event.key !== 'portalSession') return;
+      epoch.current++;
+      setAdmin(null);
+      if (event.newValue) {
+        setLoading(true);
+        renew();
+      } else setLoading(false);
     };
-    window.addEventListener('focus', renew);
-    document.addEventListener('visibilitychange', renew);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
     window.addEventListener('storage', storage);
-    const interval = setInterval(renew, 60 * 60 * 1000);
+    window.addEventListener('pointerdown', recordActivity);
+    window.addEventListener('keydown', recordActivity);
+    const interval = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastRefresh.current >= 2 * 3600000 ||
+          (lastActivity.current > lastRefresh.current && Date.now() - lastRefresh.current >= 15 * 60000)) {
+        renew();
+      }
+    }, 60000);
     return () => {
+      active = false;
+      api.interceptors.request.eject(request);
+      api.interceptors.response.eject(response);
       clearInterval(interval);
-      window.removeEventListener('focus', renew);
-      document.removeEventListener('visibilitychange', renew);
+      window.removeEventListener('pointerdown', recordActivity);
+      window.removeEventListener('keydown', recordActivity);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
       window.removeEventListener('storage', storage);
     };
-  }, [refreshSession]);
+  }, [setSession]);
 
-  const login = useCallback(async (identifier, password, role) => {
-    sessionEpoch.current++;
-    const res = await api.post('/auth/login', { identifier, password, role });
-    const { token: newToken, admin: adminData } = res.data;
+  const login = useCallback((identifier, password, role, newPassword) => sessionRequest(async () => {
+    const { data } = await api.post('/auth/login', { identifier, password, role, newPassword });
+    if (data.mustChangePassword) return data;
+    setSession(data.admin);
+    return data.admin;
+  }), [setSession]);
 
-    localStorage.setItem('token', newToken);
-    setToken(newToken);
-    setAdmin(adminData);
-    lastRefresh.current = Date.now();
+  const changePassword = useCallback((currentPassword, newPassword) =>
+    sessionRequest(() => api.put('/auth/change-password', { currentPassword, newPassword })), []);
 
-    return adminData;
-  }, []);
-
-  const logout = useCallback(() => {
-    sessionEpoch.current++;
-    localStorage.removeItem('token');
-    localStorage.removeItem('admin');
-    setToken(null);
-    setAdmin(null);
-  }, []);
-
-  const updateAdmin = useCallback((updatedAdmin) => {
-    setAdmin(updatedAdmin);
-  }, []);
+  const logout = useCallback(() => sessionRequest(async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch (error) {
+      if (error.response?.status !== 401) {
+        toast.warning('Sign-out failed. Your session may still be active. Please try again.', 8000);
+        return false;
+      }
+    }
+    setSession(null);
+    return true;
+  }), [setSession, toast]);
 
   return (
-    <AuthContext.Provider value={{ admin, token, loading, isAuthenticated, login, logout, updateAdmin }}>
+    <AuthContext.Provider value={{ admin, loading, isAuthenticated, login, logout, changePassword, updateAdmin: setAdmin }}>
       {children}
     </AuthContext.Provider>
   );

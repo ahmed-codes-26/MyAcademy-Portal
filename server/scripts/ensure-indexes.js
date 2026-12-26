@@ -1,7 +1,9 @@
 const path = require('node:path');
 require('dotenv').config({ path: path.join(__dirname, '../.env'), quiet: true });
 const mongoose = require('mongoose');
-const models = ['Student', 'Attendance', 'FeePayment', 'Note', 'TestNote'].map((name) => require(`../models/${name}`));
+const models = ['Admin', 'Teacher', 'AuditLog', 'PasswordRequest', 'LoginAttempt', 'RevokedSession',
+  'Student', 'Attendance', 'AbsenceAlert', 'FeePayment', 'FeeCharge', 'Payment', 'Note', 'TestNote']
+  .map((name) => require(`../models/${name}`));
 
 mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 15000 })
   .then(async () => {

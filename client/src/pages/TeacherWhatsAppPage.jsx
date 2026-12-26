@@ -34,7 +34,7 @@ export default function TeacherWhatsAppPage() {
     pendingStatus.current = controller;
     if (showLoader) setLoading(true);
     try {
-      const res = await api.get('/teacher/whatsapp/status', { timeout: 8000, signal: controller.signal });
+      const res = await api.post('/teacher/whatsapp/status', {}, { timeout: 8000, signal: controller.signal });
       applyStatus(res.data);
     } catch {
       if (!controller.signal.aborted) setStatusError('The connection check is taking too long. Please retry.');

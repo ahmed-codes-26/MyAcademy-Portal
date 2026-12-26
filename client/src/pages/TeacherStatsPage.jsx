@@ -34,6 +34,8 @@ export default function TeacherStatsPage() {
   const [studentListError, setStudentListError] = useState(false);
 
   // Class Overview Stats State
+  const [studentClass, setStudentClass] = useState('');
+  const classes = [...new Set(studentList.map(student => Number(student.studentClass)))].sort((a, b) => a - b);
   const [classMonth, setClassMonth] = useState(currentDate.getMonth()); // 0-11
   const [classYear, setClassYear] = useState(currentDate.getFullYear());
   const [classOverview, setClassOverview] = useState([]);
@@ -57,7 +59,7 @@ export default function TeacherStatsPage() {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    api.get('/teacher/stats/students', { signal: controller.signal }).then((res) => {
+    api.getPages('/teacher/stats/students', { signal: controller.signal }).then((res) => {
       if (active) setStudentList(res.data);
     }).catch(() => {
       if (active) {
@@ -92,7 +94,9 @@ export default function TeacherStatsPage() {
     const controller = new AbortController();
     setLoadingClass(true);
     setClassError(false);
-    api.get(`/teacher/stats/class?month=${classMonth}&year=${classYear}`, { signal: controller.signal }).then((res) => {
+    const params = { month: classMonth, year: classYear };
+    if (studentClass) params.studentClass = studentClass;
+    api.get('/teacher/stats/class', { params, signal: controller.signal }).then((res) => {
       if (active) setClassOverview(res.data);
     }).catch(() => {
       if (active) {
@@ -104,7 +108,7 @@ export default function TeacherStatsPage() {
       if (active) setLoadingClass(false);
     });
     return () => { active = false; controller.abort(); };
-  }, [classMonth, classYear, toast]);
+  }, [classMonth, classYear, studentClass, toast]);
 
   // Setup donut chart data
   const pct = studentStats?.attendancePercentage ?? 0;
@@ -297,7 +301,7 @@ export default function TeacherStatsPage() {
                   </dl>
                 </div>
 
-                <div className="md:col-span-4 bg-white rounded-xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                {studentStats.feeStatus !== undefined && <div className="md:col-span-4 bg-white rounded-xl shadow-sm border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
                   <span className="flex items-center gap-2.5 text-sm font-semibold text-slate-600"><span className="rounded-lg bg-slate-100 p-2"><Wallet className="h-4 w-4 text-slate-500" aria-hidden="true" /></span>
                     Fee Status ({statsMonth === 'all' ? MONTHS[currentDate.getMonth()] : MONTHS[statsMonth]} {statsMonth === 'all' ? currentDate.getFullYear() : statsYear})
                   </span>
@@ -308,9 +312,9 @@ export default function TeacherStatsPage() {
                         : 'bg-rose-50 text-rose-700 border border-rose-200'
                     }`}
                   >
-                    {studentStats.feeStatus === 'submitted' ? 'PAID' : 'PENDING'}
+                    {studentStats.feeState || 'Pending'}
                   </span>
-                </div>
+                </div>}
 
                 <div className="md:col-span-4 bg-white rounded-xl shadow-sm border border-slate-200 p-5">
                   <h3 className="text-sm font-bold text-slate-800 mb-3">Absences & leaves</h3>
@@ -340,11 +344,17 @@ export default function TeacherStatsPage() {
           {/* Section 2: Class Overview Table */}
           <section className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-3">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">All Students Overview</h2>
+              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">Class overview</h2>
               
               {/* Dropdown Filters for Class Table */}
-              <div className="flex items-center gap-2.5 bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm self-start sm:self-auto">
+              <div className="flex flex-wrap items-center gap-2.5 bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm self-start sm:self-auto">
+                <select aria-label="Filter overview by class" value={studentClass} onChange={event => setStudentClass(event.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-md px-2 py-1 text-xs font-bold text-slate-700">
+                  <option value="">All classes</option>
+                  {classes.map(grade => <option key={grade} value={grade}>Class {grade}</option>)}
+                </select>
                 <select
+                  aria-label="Overview month"
                   value={classMonth}
                   onChange={(e) => setClassMonth(Number(e.target.value))}
                   className="appearance-none bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md px-2 py-1 text-xs font-bold text-slate-700 outline-none cursor-pointer transition-colors"
@@ -354,6 +364,7 @@ export default function TeacherStatsPage() {
                   ))}
                 </select>
                 <select
+                  aria-label="Overview year"
                   value={classYear}
                   onChange={(e) => setClassYear(Number(e.target.value))}
                   className="appearance-none bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md px-2 py-1 text-xs font-bold text-slate-700 outline-none cursor-pointer transition-colors"
@@ -412,6 +423,7 @@ export default function TeacherStatsPage() {
                             </td>
                             <td className="px-6 py-4 font-semibold text-slate-800">
                               {student.name}
+                              <span className="block text-xs font-normal text-slate-500">Class {Number(student.studentClass)}</span>
                             </td>
                             <td className="px-6 py-4 text-slate-500 font-mono">
                               {student.rollNumber}
@@ -439,7 +451,7 @@ export default function TeacherStatsPage() {
                                     : 'bg-rose-50 text-rose-700 border border-rose-100'
                                 }`}
                               >
-                                {isPaid ? 'Paid' : 'Pending'}
+                                {student.feeState || (student.feeStatus ? 'Pending' : '—')}
                               </span>
                             </td>
                           </tr>

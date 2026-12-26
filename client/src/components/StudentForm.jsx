@@ -10,7 +10,9 @@ export default function StudentForm({ student, teachers, onSubmit, onClose }) {
     assignedTeacher: '',
     fees: '',
     feeExempt: false,
+    email: '',
     phone: '',
+    guardianName: '', guardianPhone: '', guardianConsent: false,
     password: '',
     enrollmentDate: new Date().toISOString().split('T')[0],
   });
@@ -24,23 +26,29 @@ export default function StudentForm({ student, teachers, onSubmit, onClose }) {
     if (student) {
       setForm({
         name: student.name || '',
-        studentClass: student.studentClass || '',
-        assignedTeacher: student.assignedTeacher?._id || student.assignedTeacher || '',
+        studentClass: student.studentClass ? String(Number(student.studentClass)) : '',
+        assignedTeacher: teachers.some(t => t.active !== false && t._id === (student.assignedTeacher?._id || student.assignedTeacher))
+          ? student.assignedTeacher?._id || student.assignedTeacher : '',
         fees: student.fees?.toString() || '',
         feeExempt: student.feeExempt === true,
+        email: student.email || '',
         phone: student.phone || '',
+        guardianName: student.guardianName || '',
+        guardianPhone: student.guardianPhone || '',
+        guardianConsent: Boolean(student.guardianConsent),
         password: '',
         enrollmentDate: student.enrollmentDate ? new Date(student.enrollmentDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
       });
       setPreview(student.profilePicture || '');
     }
-  }, [student]);
+  }, [student, teachers]);
 
   useEffect(() => () => { if (preview.startsWith('blob:')) URL.revokeObjectURL(preview); }, [preview]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setForm((prev) => ({ ...prev, [name]: value }));
+    setForm(prev => ({ ...prev, [name]: value,
+      ...(['guardianName', 'guardianPhone'].includes(name) && { guardianConsent: false }) }));
   };
 
   const handleFileChange = (e) => {
@@ -61,7 +69,11 @@ export default function StudentForm({ student, teachers, onSubmit, onClose }) {
       formData.append('assignedTeacher', form.assignedTeacher);
       formData.append('fees', form.fees || (form.feeExempt ? '0' : ''));
       formData.append('feeExempt', String(form.feeExempt));
+      formData.append('email', form.email.trim());
       formData.append('phone', form.phone);
+      formData.append('guardianName', form.guardianName.trim());
+      formData.append('guardianPhone', form.guardianPhone.trim());
+      formData.append('guardianConsent', String(form.guardianConsent));
       formData.append('enrollmentDate', form.enrollmentDate);
 
       if (form.password) {
@@ -71,7 +83,7 @@ export default function StudentForm({ student, teachers, onSubmit, onClose }) {
         formData.append('profilePicture', file);
       }
 
-      await onSubmit(formData);
+      await onSubmit(file ? formData : Object.fromEntries(formData));
       onClose();
     } catch {
       // Error handled by parent
@@ -179,17 +191,11 @@ export default function StudentForm({ student, teachers, onSubmit, onClose }) {
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
                 Class <span className="text-red-500">*</span>
               </label>
-              <input
-                type="text"
-                name="studentClass"
-                value={form.studentClass}
-                onChange={handleChange}
-                required
-                placeholder="e.g. 09"
-                maxLength={2}
-                pattern="\d{1,2}"
-                className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition-colors"
-              />
+              <select name="studentClass" value={form.studentClass} onChange={handleChange} required
+                className="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm">
+                <option value="">Select class</option>
+                {[6,7,8,9,10,11,12].map(grade => <option key={grade} value={grade}>Class {grade}</option>)}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
@@ -203,7 +209,7 @@ export default function StudentForm({ student, teachers, onSubmit, onClose }) {
                 className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition-colors"
               >
                 <option value="">Select teacher</option>
-                {teachers.map((t) => (
+                {teachers.filter(t => t.active !== false).map((t) => (
                   <option key={t._id} value={t._id}>
                     {t.name} — {t.batchName}
                   </option>
@@ -212,6 +218,31 @@ export default function StudentForm({ student, teachers, onSubmit, onClose }) {
             </div>
           </div>
 
+          <label className="block text-sm font-medium text-slate-700">
+            Recovery email (optional)
+            <input name="email" type="email" value={form.email} onChange={handleChange} maxLength={254}
+              placeholder="student@example.com" className="mt-1.5 w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500" />
+          </label>
+
+          <fieldset className="space-y-3 rounded-xl border border-slate-200 p-3">
+            <legend className="px-1 text-sm font-semibold text-slate-800">Guardian contact</legend>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="text-sm text-slate-700">Guardian name
+                <input name="guardianName" value={form.guardianName} maxLength={120} required={form.guardianConsent}
+                  onChange={handleChange} className="mt-1 w-full rounded-lg border border-slate-300 p-2" />
+              </label>
+              <label className="text-sm text-slate-700">WhatsApp number
+                <input type="tel" name="guardianPhone" value={form.guardianPhone} required={form.guardianConsent}
+                  placeholder="03XX XXXXXXX" onChange={handleChange} maxLength={40} className="mt-1 w-full rounded-lg border border-slate-300 p-2" />
+              </label>
+            </div>
+            <label className="flex gap-2 items-start text-sm text-slate-700">
+              <input type="checkbox" className="mt-1 accent-amber-600" checked={form.guardianConsent}
+                onChange={e => setForm({ ...form, guardianConsent: e.target.checked })} />
+              The guardian agrees to receive absence alerts on WhatsApp.
+            </label>
+            <p className="text-xs text-slate-500">Uncheck to withdraw consent. Changing guardian details clears consent.</p>
+          </fieldset>
           {/* Fees (PKR) */}
           <div>
             <label htmlFor="student-fees" className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
@@ -261,7 +292,7 @@ export default function StudentForm({ student, teachers, onSubmit, onClose }) {
             </div>
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
-                Password {isEditing ? <span className="text-slate-400 font-normal normal-case">(leave blank)</span> : <span className="text-red-500">*</span>}
+                {isEditing ? 'Temporary password' : 'Password'} {isEditing ? <span className="text-slate-400 font-normal normal-case">(24 hours, leave blank to keep current)</span> : <span className="text-red-500">*</span>}
               </label>
               <div className="relative">
                 <input
@@ -270,7 +301,7 @@ export default function StudentForm({ student, teachers, onSubmit, onClose }) {
                   value={form.password}
                   onChange={handleChange}
                   required={!isEditing}
-                  minLength={6}
+                  minLength={8}
                   placeholder={isEditing ? "Keep current" : "Enter password"}
                   className="w-full pl-3 pr-10 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition-colors"
                 />

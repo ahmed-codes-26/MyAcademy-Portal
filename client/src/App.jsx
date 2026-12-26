@@ -37,8 +37,8 @@ const TestNotesPage = lazy(() => import('./pages/TestNotesPage'));
 export default function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <ToastProvider>
+      <ToastProvider>
+        <AuthProvider>
           <WhatsAppConnectionReminder />
           <Suspense fallback={<PortalLoading />}>
           <Routes>
@@ -47,6 +47,7 @@ export default function App() {
             <Route path="/teacher/test-notes" element={<ProtectedRoute role="teacher"><TestNotesPage /></ProtectedRoute>} />
 
             {/* Admin Panel Routes */}
+            <Route path="/admin/fees" element={<ProtectedRoute role="admin"><TeacherFeePage admin /></ProtectedRoute>} />
             <Route
               path="/admin/dashboard"
               element={
@@ -127,8 +128,8 @@ export default function App() {
             <Route path="*" element={<main className="min-h-screen grid place-content-center text-center gap-4 p-8"><h1 className="text-4xl font-bold">Page not found</h1><p>This page does not exist.</p><a className="underline" href="/">Return to MyAcademy Portal</a></main>} />
           </Routes>
           </Suspense>
-        </ToastProvider>
-      </AuthProvider>
+        </AuthProvider>
+      </ToastProvider>
     </BrowserRouter>
   );
 }

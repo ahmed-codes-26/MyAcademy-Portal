@@ -1,13 +1,17 @@
 import logoUrl from '../assets/logo.svg';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/auth';
 import { useToast } from '../context/toast';
-import { Mail, Lock, ArrowLeft, Loader2, User, School, ShieldCheck, Send, Eye, EyeOff } from 'lucide-react';
-import api from '../api/axios';
+import { Mail, Lock, ArrowLeft, Loader2, User, School, ShieldCheck, Eye, EyeOff } from 'lucide-react';
+import PasswordRecovery from '../components/PasswordRecovery';
 
 export default function LoginPage() {
-  const [mode, setMode] = useState('login'); // 'login' | 'forgot'
+  const [resetToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('reset'));
+  const [mode, setMode] = useState(resetToken ? 'reset' : 'login');
+  useEffect(() => {
+    if (resetToken) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+  }, [resetToken]);
   const [role, setRole] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get('role');
     return ['student', 'teacher', 'admin'].includes(requested) ? requested : 'student';
@@ -15,19 +19,27 @@ export default function LoginPage() {
   const [emailOrReg, setEmailOrReg] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [identifier, setIdentifier] = useState('');
-  const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
 
   const { login } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const returnToLogin = useCallback(() => setMode('login'), []);
 
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoading(true);
     try {
-      const user = await login(emailOrReg, password, role);
+      const data = new FormData(e.currentTarget);
+      const next = mode === 'change' ? data.get('newPassword') : undefined;
+      if (mode === 'change' && next !== data.get('confirm')) return toast.error('Passwords do not match.');
+      const user = await login(emailOrReg, password, role, next);
+      if (user.mustChangePassword) {
+        setShowPassword(false);
+        setMode('change');
+        return;
+      }
+      setPassword('');
       toast.success('Welcome back!');
       if (user?.role === 'student') {
         navigate('/student/dashboard', { replace: true });
@@ -37,25 +49,13 @@ export default function LoginPage() {
         navigate('/admin/dashboard', { replace: true });
       }
     } catch (err) {
+      if (mode === 'change' && err.response?.status === 401) {
+        setPassword('');
+        setMode('login');
+      }
       toast.error(err.response?.data?.message || (err.response
         ? 'Login failed. Please try again.'
         : 'Unable to reach the server. Please check your connection or contact the administrator.'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleForgotPassword = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    try {
-      await api.post('/auth/forgot-password', { identifier, message });
-      toast.success('Password reset request submitted! The admin will review it.');
-      setIdentifier('');
-      setMessage('');
-      setMode('login');
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to submit request.');
     } finally {
       setLoading(false);
     }
@@ -88,13 +88,13 @@ export default function LoginPage() {
                 My<span className="text-amber-500">Academy</span> Portal
               </>
             ) : (
-              'Password Recovery'
+              mode === 'change' ? 'Change your password' : 'Password Recovery'
             )}
           </h1>
           <p className="text-sm text-slate-500 mt-1.5 font-medium">
             {mode === 'login'
               ? 'Sign in to access your portal'
-              : 'Submit a request and the admin will assist you'}
+              : `${role[0].toUpperCase() + role.slice(1)} account`}
           </p>
         </div>
 
@@ -215,7 +215,7 @@ export default function LoginPage() {
               <div className="text-center">
                 <button
                   type="button"
-                  onClick={() => setMode('forgot')}
+                  onClick={() => { setPassword(''); setMode('forgot'); }}
                   className="text-sm text-amber-600 hover:text-amber-700 font-medium transition-colors"
                 >
                   Forgot Password?
@@ -223,64 +223,25 @@ export default function LoginPage() {
               </div>
             </form>
           ) : (
-            /* Forgot Password Form */
-            <form onSubmit={handleForgotPassword} className="p-6 space-y-5">
-              <button
-                type="button"
-                onClick={() => setMode('login')}
-                className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-700 font-medium transition-colors mb-2"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                Back to Login
-              </button>
-
-              <div>
-                <label htmlFor="forgot-identifier" className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
-                  Registration Number or Email
+            mode === 'change' ? (
+              <form key="change" className="space-y-5 p-6 text-sm text-slate-700" onSubmit={handleLogin}>
+                <p>Your admin set a temporary password. Choose a different password to open your dashboard.</p>
+                <label className="block font-medium">New password
+                  <input name="newPassword" type="password" autoComplete="new-password" minLength={8} required
+                    className="mt-2 w-full rounded-lg border border-slate-300 p-3" placeholder="At least 8 characters" />
                 </label>
-                <input
-                  id="forgot-identifier"
-                  type="text"
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  required
-                  placeholder="e.g. MA2609B01-00 or your email"
-                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition-colors"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="forgot-message" className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
-                  Message <span className="text-slate-400 font-normal normal-case">(optional)</span>
+                <label className="block font-medium">Confirm new password
+                  <input name="confirm" type="password" autoComplete="new-password" minLength={8} required
+                    className="mt-2 w-full rounded-lg border border-slate-300 p-3" />
                 </label>
-                <textarea
-                  id="forgot-message"
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  rows={3}
-                  placeholder="Any additional details for the admin..."
-                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition-colors resize-none"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-3 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Submitting...
-                  </>
-                ) : (
-                  <>
-                    <Send className="w-4 h-4" />
-                    Submit Reset Request
-                  </>
-                )}
-              </button>
-            </form>
+                <button type="submit" disabled={loading} className="w-full rounded-lg bg-amber-500 py-3 font-bold text-slate-950 disabled:opacity-60">
+                  {loading ? 'Saving…' : 'Save password and sign in'}
+                </button>
+                <button type="button" disabled={loading} onClick={() => { setPassword(''); setMode('login'); }}
+                  className="w-full font-medium">Back to sign in</button>
+              </form>
+            ) : <PasswordRecovery role={role} initialId={emailOrReg} token={mode === 'reset' ? resetToken : null}
+              onBack={returnToLogin} />
           )}
         </div>
       </div>

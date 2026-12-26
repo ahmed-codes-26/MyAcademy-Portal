@@ -5,12 +5,12 @@ Verification update, 23 October 2026: 42 backend tests pass against a disposable
 ## What changed
 
 - Student/teacher management and password-request management require admin permission. The shared GET `/api/admin/profile` remains available to all authenticated roles.
-- Admin profile writes require admin permission. A password change returns a renewed token for the current account page; older tokens are rejected by comparing a secret-derived credential fingerprint. Teacher/student password resets also invalidate their older sessions. No schema fields were added.
-- JWTs require an explicit secret, HS256, issuer, audience, a recognized role, and a valid account ID. Existing tokens from before this phase will require login again. The session lifetime is now seven days, with authenticated renewal on reopening/returning to the portal and hourly while visible. Expired or password-revoked tokens cannot renew. See SESSION-AND-WHATSAPP-VERIFICATION.md.
+- Admin profile writes require admin permission. A password change sets a renewed HttpOnly cookie for the current account page; older tokens are rejected by comparing a secret-derived credential fingerprint. Teacher/student password resets also invalidate their older sessions. No schema fields were added.
+- JWTs require an explicit secret, HS256, issuer, audience, a recognized role, and a valid account ID. Existing tokens from before this phase will require login again. Sessions expire two hours after issue or renewal and twelve hours after the initial login. See [the current security report](../SECURITY_REPORT.md).
 - Attendance submissions validate IDs, status, real dates, duplicate entries, and eligible teacher ownership before writing or sending notifications. Existing attendance belonging to another teacher is rejected. Limit: 2,000 records per submission.
 - Student notes listing and download grants are scoped to the student's class. Teachers retain the shared academy library and can delete only their own notes.
-- New notes use authenticated Cloudinary storage and opaque file names. Responses no longer disclose storage URLs/IDs. Download grants last five minutes. Older public files need the separate migration below; a note missing a storage ID must be re-uploaded.
-- Uploads use Multer 2.4.0, extension allowlists, byte-signature detection, multipart limits and upload rate limits. At most four upload requests are processed concurrently per server process; excess requests receive 429 with a five-second retry hint. Profiles remain limited to 5 MB; notes to 10 MB. Supported note formats include the existing PDF, Office, CSV, PNG and JPEG choices, plus TXT and supported raster formats. Text files must be valid UTF-8; Office signatures do not establish that documents are malware-free. SVG/HTML/executables are not accepted as uploads.
+- New notes use authenticated Cloudinary storage and opaque file names. Responses no longer disclose storage URLs/IDs. Download grants last one minute. Older public files need the separate migration below; a note missing a storage ID must be re-uploaded.
+- New notes require a parsed PDF with at least one page, up to 20 MiB. Profile images have a separate 5 MiB limit. Multer bounds multipart data, upload frequency and concurrent uploads. PDF parsing does not perform malware scanning.
 - JSON/URL-encoded body limits, field type/length limits, MongoDB operator-key rejection, ID and date/period validation prevent malformed inputs reaching queries. New/changed bcrypt passwords are limited to 72 UTF-8 bytes, avoiding silent truncation. Existing six-character minimum is retained.
 - Helmet adds API security headers; production requires HTTPS. CORS accepts exact configured origins, with localhost defaults only outside production. Responses under `/api` have `Cache-Control: no-store`.
 - Production frontend builds gain a CSP allowing local scripts, the configured API origin, Google Fonts and Cloudinary images. Inline styles remain allowed for existing React/chart styling. Development HMR is unaffected. Do not reuse a stale `client/dist` at deployment: rebuild it yourself.
@@ -52,11 +52,11 @@ Start the existing backend/frontend with `npm run dev`. On a disposable database
 
 ## Manual API permission and validation checks
 
-Use browser DevTools > Network > Copy as fetch (or your API client) against your LOCAL/STAGING API. Keep bearer tokens private. Check response status and database state, not only hidden buttons. Use throwaway records for mutation checks.
+Use browser DevTools > Network > Copy as fetch (or your API client) against your LOCAL/STAGING API. Keep cookies private. Fetch /api/auth/csrf with cookies before each write and send the returned token in X-CSRF-Token along with X-Portal-Request: 1. Production requires a trusted Origin. Check response status and database state, not only hidden buttons. Use throwaway records for mutation checks.
 
 | Request/check | Expected |
 | --- | --- |
-| GET `/api/students` without a bearer token | 401 |
+| GET `/api/students` without a session cookie | 401 |
 | GET `/api/students`, GET `/api/teachers`, GET `/api/admin/password-requests` as student or teacher | 403 |
 | Create/update/delete a throwaway student or teacher using a student/teacher token | 403; no changes |
 | PUT `/api/admin/profile`, POST `/api/admin/profile/picture`, resolve/delete recovery request as non-admin | 403 |
@@ -83,7 +83,7 @@ For attendance API checks, the body is `{"date":"YYYY-MM-DD","records":[{"studen
 
 - Upload legitimate files of every format you use, download them, and open them. Check teacher-owned deletion works for new and migrated notes.
 - Rename a text file to `.png` and upload through an API client: expect 400. Try `.html`, `.svg` and `.exe`: expect 400. Send an oversized profile/note upload directly to the API: expect 413. Check no Cloudinary asset was created for rejected files. Browser-side size checks may intercept first, so use an API client for server limits.
-- On localhost/staging only, send 11 wrong-password logins for the SAME throwaway identifier within 15 minutes. Expect 429 once 10 failed attempts have consumed the account limit. The IP login limit is 50 failed attempts per 15 minutes. Successful logins do not count after their responses finish.
+- On staging, use a throwaway account. Five wrong passwords in 15 minutes start a full 15-minute lock from the fifth failure. The next login returns 429 and Retry-After, even after a server restart. The separate IP login limit is 50 failures per 15 minutes.
 - Recovery limit: 5 requests/hour/IP; sixth returns 429. Upload limit: 20/15 minutes/account; next returns 429. Authenticated API limit: 600/15 minutes/account; broad IP limit: 10,000/15 minutes to allow users sharing a centre's IP. Wait for `Retry-After` or restart local development to clear in-memory counters.
 - In API response headers, check `X-Content-Type-Options: nosniff`, CSP, `Cache-Control: no-store`, `X-Request-ID` and absence of `X-Powered-By`. Check HSTS on production HTTPS responses.
 - Use an API client with `Origin: https://untrusted.example` against staging: expect 403. Your configured frontend should work. A non-browser request without Origin may still reach the API; authentication/authorization must still reject unauthorized access.
@@ -111,7 +111,7 @@ The credential migration encrypts legacy fields without printing them; it uses c
 
 ## Remaining infrastructure / deliberate limits
 
-- Bearer tokens remain in localStorage to preserve the existing cross-domain login flow. The production CSP reduces injection exposure but does not eliminate XSS risk. An HttpOnly-cookie + CSRF migration needs deployment/domain coordination and is not implemented here. Logout still clears the local token; it does not revoke a copied token server-side. Password changes revoke earlier tokens.
+- Production uses Secure HttpOnly SameSite=Lax cookies. Deploy the frontend and API on the same site. Logout revokes the session in MongoDB. The account lock also persists across restarts. Verify the exact HTTPS frontend allowlist before deployment.
 - CAPTCHA requires a provider/site key and frontend interaction; not added. Rate limiting is active without CAPTCHA.
 - Rate-limit stores are in process memory and reset on restart. For multiple instances, enforce limits centrally at the gateway or use a shared Redis-backed store before treating these thresholds as cluster-wide guarantees.
 - Audit events are written to stdout, not a tamper-proof database. Configure protected centralized log retention and alerting at the host.

@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const noteSchema = new mongoose.Schema(
   {
+    archived: { type: Boolean, default: false },
     displayName: {
       type: String,
       required: [true, 'Display name is required'],
@@ -17,7 +18,7 @@ const noteSchema = new mongoose.Schema(
       required: [true, 'Subject is required'],
       trim: true,
       enum: {
-        values: ['English', 'Urdu', 'Math', 'Islamiyat', 'Pakistan Studies', 'Chemistry', 'Physics', 'History', 'Geography', 'G Science'],
+        values: require('../../client/subjects.json'),
         message: '{VALUE} is not a valid subject',
       },
     },

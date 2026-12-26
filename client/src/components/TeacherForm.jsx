@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import subjects from '../../subjects.json';
 import { X, Eye, EyeOff } from 'lucide-react';
 
 export default function TeacherForm({ teacher, onSubmit, onClose }) {
@@ -8,8 +9,11 @@ export default function TeacherForm({ teacher, onSubmit, onClose }) {
     phone: '',
     email: '',
     batchName: '',
+    subjects: [],
+    canRecordFees: false,
     password: '',
   });
+  const [allSubjects, setAllSubjects] = useState(!teacher?.subjects?.length);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -20,6 +24,8 @@ export default function TeacherForm({ teacher, onSubmit, onClose }) {
         phone: teacher.phone || '',
         email: teacher.email || '',
         batchName: teacher.batchName || '',
+        subjects: teacher.subjects || [],
+        canRecordFees: Boolean(teacher.canRecordFees),
         password: '',
       });
     }
@@ -34,7 +40,7 @@ export default function TeacherForm({ teacher, onSubmit, onClose }) {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const payload = { ...form };
+      const payload = { ...form, subjects: allSubjects ? [] : form.subjects };
       if (isEditing && !payload.password) {
         delete payload.password;
       }
@@ -50,7 +56,7 @@ export default function TeacherForm({ teacher, onSubmit, onClose }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/40 backdrop-enter" onClick={onClose} />
-      <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-lg modal-enter">
+      <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-lg modal-enter max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
           <h2 className="text-lg font-semibold text-slate-900">
@@ -130,10 +136,39 @@ export default function TeacherForm({ teacher, onSubmit, onClose }) {
             </div>
           </div>
 
+          <fieldset className="rounded-xl border border-slate-200 p-3">
+            <legend className="px-1 text-sm font-semibold text-slate-800">Teaching subjects</legend>
+            <p className="mb-3 text-xs text-slate-500">Applies to study material uploads. Attendance stays batch-based.</p>
+            <label className="flex gap-2 items-center text-sm font-semibold">
+              <input type="checkbox" checked={allSubjects} className="accent-amber-600"
+                onChange={e => setAllSubjects(e.target.checked)} />
+              All subjects
+            </label>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {subjects.map(subject => (
+                <label key={subject} className="flex gap-2 items-center text-sm text-slate-700">
+                  <input type="checkbox" className="accent-amber-600" checked={!allSubjects && form.subjects.includes(subject)}
+                    onChange={e => {
+                      setAllSubjects(false);
+                      setForm({ ...form, subjects: allSubjects ? [subject] : e.target.checked
+                        ? [...form.subjects, subject] : form.subjects.filter(item => item !== subject) });
+                    }} />
+                  {subject}
+                </label>
+              ))}
+            </div>
+            {!allSubjects && !form.subjects.length && <p className="mt-2 text-xs text-amber-800">Select at least one subject or choose All subjects.</p>}
+          </fieldset>
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+            <input type="checkbox" className="accent-amber-600" checked={form.canRecordFees}
+              onChange={e => setForm({ ...form, canRecordFees: e.target.checked })} />
+            Allow this teacher to view fees and record payments
+          </label>
+
           {/* Password */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
-              Password {isEditing ? <span className="text-slate-400 font-normal normal-case">(leave blank to keep current)</span> : <span className="text-red-500">*</span>}
+              {isEditing ? 'Temporary password' : 'Password'} {isEditing ? <span className="text-slate-400 font-normal normal-case">(24 hours, leave blank to keep current)</span> : <span className="text-red-500">*</span>}
             </label>
             <div className="relative">
               <input
@@ -142,8 +177,8 @@ export default function TeacherForm({ teacher, onSubmit, onClose }) {
                 value={form.password}
                 onChange={handleChange}
                 required={!isEditing}
-                minLength={6}
-                placeholder={isEditing ? "Enter new password to change" : "Enter password (min 6 characters)"}
+                minLength={8}
+                placeholder={isEditing ? "Enter new password to change" : "Enter password (min 8 characters)"}
                 className="w-full pl-3 pr-10 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition-colors"
               />
               <button
@@ -168,7 +203,7 @@ export default function TeacherForm({ teacher, onSubmit, onClose }) {
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (!allSubjects && !form.subjects.length)}
               className="px-6 py-2.5 text-sm font-semibold text-white bg-amber-500 hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
             >
               {submitting ? 'Saving...' : isEditing ? 'Update Teacher' : 'Add Teacher'}

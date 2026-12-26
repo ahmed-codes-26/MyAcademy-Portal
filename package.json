@@ -7,6 +7,7 @@
     "seed": "npm run seed --prefix server",
     "server": "npm run dev --prefix server",
     "client": "npm run dev --prefix client",
+    "dev:reset": "npm run build && node server/scripts/reset-demo.js",
     "dev": "concurrently \"npm run server\" \"npm run client\"",
     "build": "npm run build --prefix client",
     "test": "npm test --prefix server",

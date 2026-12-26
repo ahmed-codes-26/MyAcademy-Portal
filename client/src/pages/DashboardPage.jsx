@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import Skeleton from '../components/Skeleton';
 import DashboardSkeleton from '../components/DashboardSkeleton';
 import { useToast } from '../context/toast';
+import ActivityLog from '../components/ActivityLog';
 import Navbar from '../components/Navbar';
 import PasswordRequestCard from '../components/PasswordRequestCard';
 import UserTable from '../components/UserTable';
@@ -12,6 +13,8 @@ import api from '../api/axios';
 import { Plus, KeyRound, Users, GraduationCap, BookOpen } from 'lucide-react';
 
 export default function DashboardPage() {
+  const [showActivity, setShowActivity] = useState(false);
+  const [query, setQuery] = useState('');
   // View toggle
   const [activeView, setActiveView] = useState('students');
 
@@ -29,7 +32,9 @@ export default function DashboardPage() {
   const [showTeacherForm, setShowTeacherForm] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
   const [editingTeacher, setEditingTeacher] = useState(null);
-  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [statusTarget, setStatusTarget] = useState(null);
+  const [replacement, setReplacement] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
 
   const toast = useToast();
 
@@ -37,7 +42,7 @@ export default function DashboardPage() {
 
   const fetchPasswordRequests = useCallback(async () => {
     try {
-      const res = await api.get('/admin/password-requests');
+      const res = await api.getPages('/admin/password-requests');
       setPasswordRequests(res.data);
     } catch {
       toast.error('Failed to load password requests.');
@@ -48,7 +53,7 @@ export default function DashboardPage() {
 
   const fetchStudents = useCallback(async () => {
     try {
-      const res = await api.get('/students');
+      const res = await api.getPages('/students');
       setStudents(res.data);
     } catch {
       toast.error('Failed to load students.');
@@ -57,7 +62,7 @@ export default function DashboardPage() {
 
   const fetchTeachers = useCallback(async () => {
     try {
-      const res = await api.get('/teachers');
+      const res = await api.getPages('/teachers');
       setTeachers(res.data);
     } catch {
       toast.error('Failed to load teachers.');
@@ -73,24 +78,18 @@ export default function DashboardPage() {
 
   // ---------- Password Requests ----------
 
-  const handleResolveRequest = async (id) => {
-    try {
-      await api.put(`/admin/password-requests/${id}/resolve`);
-      toast.success('Request marked as resolved.');
-      fetchPasswordRequests();
-    } catch {
-      toast.error('Failed to resolve request.');
-    }
-  };
+  useEffect(() => {
+    window.addEventListener('focus', fetchPasswordRequests);
+    return () => window.removeEventListener('focus', fetchPasswordRequests);
+  }, [fetchPasswordRequests]);
 
-  const handleDeleteRequest = async (id) => {
-    try {
-      await api.delete(`/admin/password-requests/${id}`);
-      toast.success('Request deleted.');
-      fetchPasswordRequests();
-    } catch {
-      toast.error('Failed to delete request.');
-    }
+  const handleRequest = async (id, action, payload = {}) => {
+    const res = await api.put('/admin/password-requests/' + id + '/' + action, payload);
+    if (res.data.emailStatus === 'unconfirmed') toast.warning(res.data.message, 12000);
+    else toast.success(res.data.message);
+    setPasswordRequests(current => current.map(item => item._id === id
+      ? { ...item, emailStatus: res.data.emailStatus, status: action === 'reject' ? 'rejected' : 'resolved' } : item));
+    fetchPasswordRequests();
   };
 
   // ---------- Student CRUD ----------
@@ -143,27 +142,42 @@ export default function DashboardPage() {
     }
   };
 
-  // ---------- Delete ----------
-
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
-
-    const { type, item } = deleteTarget;
+  const activating = statusTarget?.item.active === false;
+  const statusAction = activating ? 'Reactivate' : 'Deactivate';
+  const rosterCount = statusTarget?.type === 'teacher' && !activating
+    ? students.filter(student => student.active !== false && student.assignedTeacher?._id === statusTarget.item._id).length : 0;
+  const replacements = teachers.filter(t => t.active !== false && t._id !== statusTarget?.item._id);
+  const closeStatus = () => { setStatusTarget(null); setReplacement(''); };
+  const handleStatus = async () => {
+    const { type, item } = statusTarget;
     try {
-      if (type === 'student') {
-        await api.delete(`/students/${item._id}`);
-        toast.success('Student deleted.');
-        fetchStudents();
-      } else {
-        await api.delete(`/teachers/${item._id}`);
-        toast.success('Teacher deleted.');
-        fetchTeachers();
-      }
-    } catch {
-      toast.error(`Failed to delete ${type}.`);
-    } finally {
-      setDeleteTarget(null);
+      const res = await api.patch('/' + type + 's/' + item._id + '/status', {
+        active: activating, replacementTeacher: replacement || undefined,
+      });
+      toast.success(res.data.message);
+      await Promise.all([fetchStudents(), fetchTeachers()]);
+      closeStatus();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not change account status.');
+      fetchStudents();
+      fetchTeachers();
     }
+  };
+  const search = query.trim().toLowerCase();
+  const matches = row => (statusFilter === 'all' || (statusFilter === 'active') === (row.active !== false)) &&
+    (!search || [row.name, row.rollNumber, row.email, row.batchName, row.assignedTeacher?.name,
+      row.assignedTeacher?.batchName, row.studentClass && 'Class ' + row.studentClass]
+      .some(value => value && value.toLowerCase().includes(search)));
+  const selectList = (view, status) => {
+    setActiveView(view);
+    setStatusFilter(status);
+    setQuery('');
+  };
+  const statusColumn = {
+    key: 'active', label: 'Status',
+    render: row => row.active === false
+      ? <span className="rounded-full bg-slate-100 text-slate-600 px-2 py-1 text-xs font-semibold">Inactive</span>
+      : <span className="rounded-full bg-emerald-50 text-emerald-800 px-2 py-1 text-xs font-semibold">Active</span>,
   };
 
   // ---------- Table Columns ----------
@@ -188,6 +202,7 @@ export default function DashboardPage() {
       render: (row) => `PKR ${row.fees?.toLocaleString('en-PK')}`,
     },
     { key: 'phone', label: 'Phone' },
+    statusColumn,
   ];
 
   const teacherColumns = [
@@ -195,7 +210,10 @@ export default function DashboardPage() {
     { key: 'name', label: 'Name' },
     { key: 'email', label: 'Email' },
     { key: 'phone', label: 'Phone' },
+    statusColumn,
     { key: 'batchName', label: 'Batch' },
+    { key: 'subjects', label: 'Subjects', render: row => <span className="block max-w-52 whitespace-normal">{row.subjects?.join(', ') || 'All subjects'}</span> },
+    { key: 'canRecordFees', label: 'Payments', render: row => row.canRecordFees ? 'Can record' : 'No access' },
   ];
 
   const pendingRequests = passwordRequests.filter((r) => r.status === 'pending');
@@ -210,12 +228,34 @@ export default function DashboardPage() {
 
       <main className="dashboard-content max-w-[1440px] mx-auto px-4 sm:px-6 py-6 sm:py-8 w-full">
         {/* Page Header */}
-        <div className="mb-8">
+        <div className="mb-6 flex flex-wrap gap-3 items-center justify-between">
+          <div>
           <h1 className="text-2xl font-bold text-slate-900">Dashboard</h1>
           <p className="text-sm text-slate-500 mt-1">Manage your academy from one place</p>
+          </div>
+          <button className="rounded-lg border border-slate-300 bg-white hover:bg-amber-50 px-4 py-2 text-sm font-semibold"
+            onClick={() => setShowActivity(!showActivity)}>
+            {showActivity ? 'Back to management' : 'Activity log'}
+          </button>
         </div>
 
-        <div className="space-y-6">
+        {showActivity ? <ActivityLog /> : <div className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              ['Active students', students.filter(s => s.active !== false).length, () => selectList('students', 'active')],
+              ['Active teachers', teachers.filter(t => t.active !== false).length, () => selectList('teachers', 'active')],
+              ['Inactive accounts', [...students, ...teachers].filter(u => u.active === false).length,
+                () => selectList(students.some(s => s.active === false) ? 'students' : 'teachers', 'inactive')],
+              ['Pending requests', pendingRequests.length,
+                () => document.getElementById('password-requests-heading')?.scrollIntoView({ block: 'center' })],
+            ].map(([label, count, onClick]) => (
+              <button key={label} onClick={onClick}
+                className="text-left rounded-xl bg-white border border-slate-200 hover:border-amber-500 p-4 shadow-sm">
+                <span className="text-sm text-slate-600">{label}</span>
+                <span className="block text-2xl font-bold text-slate-900">{count}</span>
+              </button>
+            ))}
+          </div>
           {/* ---------- User Management Column ---------- */}
           <section aria-label="User management" className="min-w-0">
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
@@ -231,7 +271,7 @@ export default function DashboardPage() {
                   <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200 shrink-0">
                     <button
                       id="toggle-students-btn"
-                      onClick={() => setActiveView('students')}
+                      onClick={() => selectList('students', statusFilter)}
                       className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${
                         activeView === 'students'
                           ? 'bg-white text-slate-900 shadow-sm'
@@ -243,7 +283,7 @@ export default function DashboardPage() {
                     </button>
                     <button
                       id="toggle-teachers-btn"
-                      onClick={() => setActiveView('teachers')}
+                      onClick={() => selectList('teachers', statusFilter)}
                       className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${
                         activeView === 'teachers'
                           ? 'bg-white text-slate-900 shadow-sm'
@@ -255,6 +295,12 @@ export default function DashboardPage() {
                     </button>
                   </div>
 
+                  <select aria-label="Filter by account status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700">
+                    <option value="all">All accounts</option>
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
+                  </select>
                   {/* Add button */}
                   <button
                     id="add-user-btn"
@@ -275,31 +321,37 @@ export default function DashboardPage() {
                 </div>
               </div>
 
+              <div className="px-4 sm:px-6 py-3">
+                <input type="search" value={query} onChange={e => setQuery(e.target.value)}
+                  aria-label="Search accounts" placeholder={activeView === 'students'
+                    ? 'Search by name, roll number, class or teacher' : 'Search by name, email or batch'}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </div>
               {/* Table */}
               {activeView === 'students' ? (
                 <UserTable
                   columns={studentColumns}
-                  data={students}
+                  data={students.filter(matches)}
                   loading={loadingData}
                   onEdit={(row) => {
                     setEditingStudent(row);
                     setShowStudentForm(true);
                   }}
-                  onDelete={(row) =>
-                    setDeleteTarget({ type: 'student', item: row })
+                  onStatus={(row) =>
+                    setStatusTarget({ type: 'student', item: row })
                   }
                 />
               ) : (
                 <UserTable
                   columns={teacherColumns}
-                  data={teachers}
+                  data={teachers.filter(matches)}
                   loading={loadingData}
                   onEdit={(row) => {
                     setEditingTeacher(row);
                     setShowTeacherForm(true);
                   }}
-                  onDelete={(row) =>
-                    setDeleteTarget({ type: 'teacher', item: row })
+                  onStatus={(row) =>
+                    setStatusTarget({ type: 'teacher', item: row })
                   }
                 />
               )}
@@ -308,11 +360,12 @@ export default function DashboardPage() {
 
           {/* ---------- Password Requests ---------- */}
           <section aria-labelledby="password-requests-heading" className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex flex-wrap items-center gap-2 mb-4">
               <div className="flex items-center gap-2">
                 <KeyRound className="w-5 h-5 text-amber-600 shrink-0" />
                 <h2 id="password-requests-heading" className="text-base font-semibold text-slate-900">Password Requests</h2>
               </div>
+              <button type="button" onClick={fetchPasswordRequests} className="ml-auto text-sm font-medium text-slate-600 hover:underline">Refresh</button>
               {pendingRequests.length > 0 && (
                 <span className="bg-amber-100 text-amber-700 text-xs font-bold px-2.5 py-1 rounded-full shrink-0">
                   {pendingRequests.length} pending
@@ -344,17 +397,29 @@ export default function DashboardPage() {
               ) : (
                 pendingRequests.map((req) => (
                   <PasswordRequestCard
-                    key={req._id}
+                    key={req._id + ':' + (req.studentEmail || '')}
                     request={req}
-                    onResolve={handleResolveRequest}
-                    onDelete={handleDeleteRequest}
+                    onAction={handleRequest}
                   />
                 ))
               )}
             </div>
+            {passwordRequests.length > pendingRequests.length && (
+              <details className="mt-4 border-t border-slate-200 pt-3 text-sm">
+                <summary className="cursor-pointer font-semibold text-slate-700">Request history ({passwordRequests.length - pendingRequests.length})</summary>
+                <ul className="divide-y divide-slate-100">
+                  {passwordRequests.filter(item => item.status !== 'pending').map(item => (
+                    <li key={item._id} className="py-3 flex flex-wrap gap-2 justify-between">
+                      <span className="break-all">{item.accountName || item.identifier} · {item.role || 'Legacy'}</span>
+                      <span className="capitalize text-slate-600">{item.status}{item.emailStatus && ' · Email ' + item.emailStatus} · {new Date(item.handledAt || item.updatedAt).toLocaleString('en-PK')}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
           </section>
 
-        </div>
+        </div>}
       </main>
 
       {/* ---------- Modals ---------- */}
@@ -382,14 +447,30 @@ export default function DashboardPage() {
         />
       )}
 
-      {deleteTarget && (
+      {statusTarget && (
         <ConfirmDialog
-          title={`Delete ${deleteTarget.type === 'student' ? 'Student' : 'Teacher'}`}
-          message={`Are you sure you want to delete "${deleteTarget.item.name}"? This action cannot be undone.`}
-          confirmLabel="Delete"
-          onConfirm={handleConfirmDelete}
-          onCancel={() => setDeleteTarget(null)}
-        />
+          title={statusAction + ' ' + statusTarget.type}
+          message={statusAction + ' ' + statusTarget.item.name + '? ' + (activating
+            ? 'They can sign in again. Previous sessions stay signed out.'
+            : 'Access will end immediately. Existing records will be preserved.')}
+          confirmLabel={statusAction}
+          confirmDisabled={rosterCount > 0 && !replacement}
+          onConfirm={handleStatus}
+          onCancel={closeStatus}
+        >
+          {rosterCount > 0 && <div className="mt-3 text-sm text-slate-700">
+            {replacements.length ? (
+              <label>Reassign active students ({rosterCount}) to
+                <select value={replacement} onChange={e => setReplacement(e.target.value)}
+                  className="w-full mt-2 rounded-md border border-slate-300 p-2">
+                  <option value="">Select teacher</option>
+                  {replacements.map(t => <option key={t._id} value={t._id}>{t.name} · {t.batchName}</option>)}
+                </select>
+                <span className="block mt-2 text-xs">Registration numbers stay the same. Reactivating this teacher won’t move students back.</span>
+              </label>
+            ) : <p>Add or reactivate another teacher first to take over the {rosterCount} active students.</p>}
+          </div>}
+        </ConfirmDialog>
       )}
     </div>
   );

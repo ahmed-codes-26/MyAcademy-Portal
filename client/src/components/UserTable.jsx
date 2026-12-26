@@ -1,8 +1,8 @@
 import FeeAmount from './FeeAmount';
 import Skeleton from './Skeleton';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Pencil, UserRoundCheck, UserRoundX } from 'lucide-react';
 
-export default function UserTable({ columns, data, onEdit, onDelete, loading, currentPage = 1, itemsPerPage = 10 }) {
+export default function UserTable({ columns, data, onEdit, onStatus, loading, currentPage = 1, itemsPerPage = 10 }) {
 
   const renderCellContent = (col, row, index, serialNumber) => {
     if (col.key?.toLowerCase() === 'fees' || col.label?.toLowerCase().includes('fee')) {
@@ -63,7 +63,7 @@ export default function UserTable({ columns, data, onEdit, onDelete, loading, cu
           </svg>
         </div>
         <p className="text-sm font-medium">No records found</p>
-        <p className="text-xs mt-1">Add your first entry using the button above</p>
+        <p className="text-xs mt-1">Try a different search or status filter.</p>
       </div>
     );
   }
@@ -113,11 +113,12 @@ export default function UserTable({ columns, data, onEdit, onDelete, loading, cu
                         <Pencil className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => onDelete(row)}
+                        onClick={() => onStatus(row)}
                         className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Delete"
+                        title={row.active === false ? 'Reactivate' : 'Deactivate'}
+                        aria-label={(row.active === false ? 'Reactivate ' : 'Deactivate ') + row.name}
                       >
-                        <Trash2 className="w-4 h-4" />
+                        {row.active === false ? <UserRoundCheck className="w-4 h-4 text-emerald-700" /> : <UserRoundX className="w-4 h-4" />}
                       </button>
                     </div>
                   </td>

@@ -122,6 +122,25 @@ test('WhatsApp session loading', { concurrency: true, timeout: 60000 }, async (t
   ]);
 });
 
+test('a linked socket applies direct message receipts to the correct alert', async () => {
+  const Alert = require('../models/AbsenceAlert');
+  const { teacher } = await linkedTeacher('920008', entry => emit(entry, { connection: 'open' }));
+  manager.getSessionStatus(teacher);
+  await until(() => manager.getSessionStatus(teacher).status === 'connected');
+  const record = await Alert.create({ teacher, attendance: new mongoose.Types.ObjectId(), date: new Date(),
+    providerId: 'A'.repeat(32) });
+  const sock = manager.getWhatsAppSocket(teacher);
+  const receipt = code => sock.ev.emit('messages.update', [{
+    key: { fromMe: true, id: record.providerId }, update: { status: code },
+  }]);
+  receipt(baileys.proto.WebMessageInfo.Status.SERVER_ACK);
+  await until(async () => (await Alert.findById(record._id)).status === 'sent');
+  receipt(baileys.proto.WebMessageInfo.Status.DELIVERY_ACK);
+  await until(async () => (await Alert.findById(record._id)).status === 'delivered');
+  await manager.disconnectSession(teacher);
+  assert.equal(manager.getWhatsAppSocket(teacher), null);
+});
+
 test('reconnecting shows a QR code, and scanning it saves a link that survives the restart', async () => {
   const { teacher } = await linkedTeacher('920006', (entry) => close(entry, 401));
   manager.getSessionStatus(teacher);

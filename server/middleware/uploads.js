@@ -1,11 +1,10 @@
 const multer = require('multer');
 const path = require('path');
-const { TextDecoder } = require('util');
+const { PDFDocument } = require('pdf-lib');
 const { uploadLimiter } = require('./security');
 const optimizeImage = require('../utils/imageOptimization');
 
 const imageExtensions = new Set(['png', 'apng', 'jpg', 'jpeg', 'jpe', 'jfif', 'gif', 'webp', 'avif', 'bmp', 'tif', 'tiff', 'heic', 'heif', 'ico']);
-const documentExtensions = new Set(['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'csv', 'txt']);
 const aliases = { jpeg: 'jpg', jpe: 'jpg', jfif: 'jpg', apng: 'png', tif: 'tiff', heif: 'heic' };
 const normalize = (ext) => aliases[ext] || ext;
 let detector;
@@ -32,7 +31,7 @@ function upload(field, maxBytes, imagesOnly = false) {
       fieldSize: 8192, fieldNameSize: 100, headerPairs: 100 },
     fileFilter(req, file, callback) {
       const ext = path.extname(file.originalname).slice(1).toLowerCase();
-      if (!imageExtensions.has(ext) && (imagesOnly || !documentExtensions.has(ext))) {
+      if (imagesOnly ? !imageExtensions.has(ext) : ext !== 'pdf') {
         const error = new Error('Unsupported file type.'); error.status = 400;
         return callback(error);
       }
@@ -40,7 +39,10 @@ function upload(field, maxBytes, imagesOnly = false) {
     },
   }).single(field);
 
-  return [uploadLimiter, uploadCapacity, parse, async (req, res, next) => {
+  // Account edits without a file use JSON and only consume the general account limit.
+  const multipart = middleware => (req, res, next) =>
+    req.is('multipart/form-data') ? middleware(req, res, next) : next();
+  return [multipart(uploadLimiter), multipart(uploadCapacity), parse, async (req, res, next) => {
     if (!req.file) return next();
     try {
       detector ||= import('file-type');
@@ -48,11 +50,13 @@ function upload(field, maxBytes, imagesOnly = false) {
       const detected = await fileTypeFromBuffer(req.file.buffer);
       const ext = path.extname(req.file.originalname).slice(1).toLowerCase();
       let valid = detected && normalize(detected.ext) === normalize(ext);
-      // Older Office formats share a Compound File Binary container.
-      if (['doc', 'xls', 'ppt'].includes(ext) && detected?.ext === 'cfb') valid = true;
-      if (['csv', 'txt'].includes(ext) && !detected) {
-        const text = new TextDecoder('utf-8', { fatal: true }).decode(req.file.buffer);
-        valid = text.length > 0 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text);
+      if (valid && !imagesOnly) {
+        const data = req.file.buffer;
+        if (data.subarray(0, 5).toString() !== '%PDF-' || !data.subarray(-1024).includes('%%EOF')) {
+          return res.status(400).json({ message: 'Incomplete PDF.' });
+        }
+        const pdf = await PDFDocument.load(data, { throwOnInvalidObject: true, updateMetadata: false });
+        valid = pdf.getPages().length > 0;
       }
       if (!valid) return res.status(400).json({ message: 'File contents do not match a supported file type.' });
       req.file.verifiedExtension = ext;
@@ -76,6 +80,6 @@ function upload(field, maxBytes, imagesOnly = false) {
 
 module.exports = {
   profileUpload: upload('profilePicture', 5 * 1024 * 1024, true),
-  noteUpload: upload('file', 10 * 1024 * 1024),
+  noteUpload: upload('file', 20 * 1024 * 1024),
   imageExtensions,
 };

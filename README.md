@@ -7,7 +7,7 @@ A tuition-center portal for administrators, teachers, and students. Built with R
 - **Admin:** manage students and teachers, account settings, and password requests.
 - **Teacher:** attendance, monthly fees, student statistics, class study materials, private test notes, and WhatsApp alerts.
 - **Student:** attendance history, fee status, and downloadable study notes grouped by subject.
-- Role-specific login with renewable seven-day sessions. Password changes invalidate older sessions.
+- Role-specific login with HttpOnly cookie sessions renewable for two hours at a time, up to 12 hours after login. Password changes invalidate older sessions.
 - Independent registration sequences for each teacher’s batch, starting at `00`.
 
 ## Local setup
@@ -62,7 +62,10 @@ Tests never load `server/.env`. They start temporary MongoDB processes; the firs
 3. Set `CORS_ORIGINS` to exact HTTPS frontend origins. Set `TRUST_PROXY` only for the actual trusted reverse proxy; production requests must arrive over HTTPS.
 
    For a Render web service directly behind Render's reverse proxy, set `TRUST_PROXY=1` in the backend environment. Render terminates HTTPS before forwarding to Express; this setting lets Express recognize the forwarded HTTPS connection. Without it, browser preflight requests receive `400 HTTPS is required`, which appears as a CORS error. Include `https://myacademy-portal-1.onrender.com` in `CORS_ORIGINS` if that is your frontend address (alongside any custom frontend domains you use). Reassess the trusted proxy setting if your proxy topology changes.
-4. Run `npm run db:indexes --prefix server`, then start the API.
+4. Set `CLIENT_URL` to the exact public HTTPS frontend origin, plus `RESEND_API_KEY` and a verified `EMAIL_FROM`. Run `npm run check:deployment --prefix server` with the deployed environment. This offline check does not send mail or contact the database.
+5. Run `npm run db:indexes --prefix server`, then start the API.
+
+Deploy the frontend and API together. Existing users must sign in again. Prefer a same-origin /api proxy or SERVE_CLIENT=true. A separate API hostname must be on the same HTTPS site for SameSite=Lax cookies. Proxy Cookie, Set-Cookie, Origin and X-Portal-Request unchanged. Only allow frontend origins you control. Production writes require an allowed Origin. For every write, including login and multipart uploads, first fetch GET /api/auth/csrf with credentials and send the returned csrfToken in X-CSRF-Token alongside X-Portal-Request: 1. The shared Axios client handles this exchange. See [security report](SECURITY_REPORT.md).
 
 The public homepage is prerendered during the build. Set `VITE_PUBLIC_INDEXING=true` only for the canonical production-domain build; other builds default to noindex. The admin dashboard is now `/admin/dashboard`; `/` is public. See [Public launch, SEO, hosting rules and optional analytics](docs/PUBLIC-LAUNCH.md).
 
@@ -79,7 +82,7 @@ The source logo is `client/src/assets/logo.svg`; there is no raster image embedd
 
 New common profile images are auto-oriented, stripped of metadata, resized to at most 512 pixels, and stored as WebP. Image study notes use a larger 2560-pixel cap and higher quality for readable text. Animated/multipage and uncommon formats are preserved. Documents are never rasterized or recompressed. Existing public Cloudinary profile images are delivered at display size using automatic format/quality selection; originals stay intact.
 
-New study notes are stored privately under class/subject/teacher folders. The API lists MongoDB metadata, not Cloudinary resources, and grants authorized downloads for five minutes. Existing folder organization uses Cloudinary dynamic folders so public IDs, URLs, and access types remain unchanged.
+New study notes must be parseable PDFs up to 20 MiB. They are stored privately under class/subject/teacher folders. The API lists MongoDB metadata, not Cloudinary resources, and grants authorized downloads for one minute. Existing folder organization uses Cloudinary dynamic folders so public IDs, URLs, and access types remain unchanged.
 
 ```sh
 # Preview first. Apply only after reviewing the result.

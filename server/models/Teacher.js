@@ -16,9 +16,12 @@ const teacherSchema = new mongoose.Schema(
     email: {
       type: String,
       required: [true, 'Email is required'],
+      unique: true,
       lowercase: true,
       trim: true,
     },
+    subjects: { type: [{ type: String, enum: require('../../client/subjects.json') }], default: [] },
+    canRecordFees: { type: Boolean, default: false },
     batchName: {
       type: String,
       required: [true, 'Batch name is required'],
@@ -27,8 +30,12 @@ const teacherSchema = new mongoose.Schema(
     password: {
       type: String,
       required: [true, 'Password is required'],
-      minlength: 6,
+      select: false,
+      minlength: 8,
     },
+    active: { type: Boolean, default: true },
+    sessionVersion: { type: Number, default: 0 },
+    temporaryPasswordExpires: Date,
     profilePicture: {
       type: String,
       default: '',
@@ -38,16 +45,17 @@ const teacherSchema = new mongoose.Schema(
 );
 
 // Hash password before saving
-teacherSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) return next();
+teacherSchema.plugin(require('./recoveryFields'));
+teacherSchema.pre('save', async function () {
+  if (!this.isModified('password')) return;
+  if (this.password.trim().length < 8 || Buffer.byteLength(this.password) > 72) throw new Error('Invalid password length.');
   const salt = await bcrypt.genSalt(12);
   this.password = await bcrypt.hash(this.password, salt);
-  next();
 });
 
 // Compare password
 teacherSchema.methods.comparePassword = async function (candidatePassword) {
-  return bcrypt.compare(candidatePassword, this.password);
+  return typeof candidatePassword === 'string' && Buffer.byteLength(candidatePassword) <= 72 && bcrypt.compare(candidatePassword, this.password);
 };
 
 // Remove password from JSON

@@ -2,8 +2,9 @@ import profileImage from '../utils/profileImage';
 import { useState, useRef } from 'react';
 import { useAuth } from '../context/auth';
 import { useToast } from '../context/toast';
+import AdminBackupCodes from '../components/AdminBackupCodes';
 import Navbar from '../components/Navbar';
-import api from '../api/axios';
+import api, { sessionRequest } from '../api/axios';
 import { Camera, Save, Loader2, User, Mail, Phone, Lock, ArrowLeft } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
@@ -35,9 +36,7 @@ export default function AccountPage() {
       // Only send password if it was changed
       if (!payload.password) delete payload.password;
 
-      const res = await api.put('/admin/profile', payload);
-      // Password changes revoke previous tokens; retain this account's renewed session.
-      if (res.data.token) localStorage.setItem('token', res.data.token);
+      const res = await sessionRequest(() => api.put('/admin/profile', payload));
       updateAdmin(res.data.admin);
       toast.success('Profile updated successfully!');
       setForm((prev) => ({ ...prev, password: '' }));
@@ -226,7 +225,7 @@ export default function AccountPage() {
                   value={form.password}
                   onChange={handleChange}
                   placeholder="Enter new password"
-                  minLength={6}
+                  minLength={8}
                   className="w-full pl-10 pr-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition-colors"
                 />
               </div>
@@ -254,6 +253,7 @@ export default function AccountPage() {
             </div>
           </form>
         </div>
+        {admin?.role === 'admin' && <AdminBackupCodes />}
       </main>
     </div>
   );

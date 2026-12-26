@@ -57,7 +57,7 @@ test('month boundaries use UTC, including leap years and year rollover', () => {
 async function request(path, query) {
   const route = router.stack.find((layer) => layer.route?.path === path).route;
   const response = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
-  await route.stack[0].handle({ query, userId: 'teacher-1' }, response);
+  await route.stack[0].handle({ query, userId: 'teacher-1', user: { canRecordFees: true } }, response);
   return response;
 }
 
@@ -80,8 +80,8 @@ function mockRecords() {
   mock.method(Attendance, 'find', (query) => ({ select: () => ({ lean: async () => records.filter((r) =>
     query.student.$in.includes(r.student) && (!query.date || (r.date >= query.date.$gte && r.date < query.date.$lt))
   ) }) }));
-  mock.method(FeePayment, 'findOne', async () => null);
-  mock.method(FeePayment, 'find', async () => []);
+  mock.method(require('../models/FeeCharge'), 'find', () => ({ lean: async () => [] }));
+  mock.method(FeePayment, 'find', () => ({ lean: async () => [] }));
 }
 
 test('profile and class return matching rates, counts and dates for the selected month', async () => {

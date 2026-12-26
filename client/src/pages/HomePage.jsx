@@ -39,7 +39,7 @@ export default function HomePage() {
   }, []);
   useEffect(() => {
     // Only decide whether to offer a shortcut; /portal validates the actual session.
-    try { setReturning(Boolean(localStorage.getItem('token'))); } catch { /* Storage may be unavailable. */ }
+    try { setReturning(Boolean(localStorage.getItem('portalSession'))); } catch { /* Storage may be unavailable. */ }
     return startPublicAnalytics();
   }, []);
   return <div className="public-home">

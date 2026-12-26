@@ -4,12 +4,16 @@ const { jwtSecret, jwtIssuer, jwtAudience } = require('../config/security');
 
 function credentialVersion(user) {
   return crypto.createHmac('sha256', jwtSecret)
-    .update(`${user._id}:${user.password}`).digest('hex');
+    .update(String(user._id) + ':' + user.password + (user.sessionVersion ? ':' + user.sessionVersion : '')).digest('hex');
 }
 
-function issueToken(user, role) {
-  return jwt.sign({ id: user._id.toString(), role, credentialVersion: credentialVersion(user) },
-    jwtSecret, { algorithm: 'HS256', expiresIn: '7d', jwtid: crypto.randomUUID(), issuer: jwtIssuer, audience: jwtAudience });
+const idleSeconds = 2 * 3600;
+const absoluteSeconds = 12 * 3600;
+
+function issueToken(user, role, sid = crypto.randomUUID(), started = Math.floor(Date.now() / 1000)) {
+  const exp = Math.min(started + absoluteSeconds, Math.floor(Date.now() / 1000) + idleSeconds);
+  return jwt.sign({ id: user._id.toString(), role, sid, started, exp, credentialVersion: credentialVersion(user) },
+    jwtSecret, { algorithm: 'HS256', jwtid: crypto.randomUUID(), issuer: jwtIssuer, audience: jwtAudience });
 }
 
 function matchesCredentials(user, version) {
@@ -17,4 +21,4 @@ function matchesCredentials(user, version) {
   return crypto.timingSafeEqual(Buffer.from(version, 'hex'), Buffer.from(credentialVersion(user), 'hex'));
 }
 
-module.exports = { issueToken, matchesCredentials };
+module.exports = { issueToken, matchesCredentials, idleSeconds, absoluteSeconds };

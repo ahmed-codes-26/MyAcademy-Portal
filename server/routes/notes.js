@@ -3,8 +3,9 @@ const express = require('express');
 const crypto = require('crypto');
 const { noteUpload, imageExtensions } = require('../middleware/uploads');
 const { bodyFields, text, validateId } = require('../middleware/validation');
-const { classNumber, classVariants, canReadNote, deliveryType, publicNote } = require('../utils/noteAccess');
+const { classNumber, studentNoteFilter, deliveryType, publicNote } = require('../utils/noteAccess');
 const auth = require('../middleware/auth');
+const Student = require('../models/Student');
 const Note = require('../models/Note');
 const { noteFolder } = require('../utils/noteStorage');
 const cloudinary = require('../config/cloudinary');
@@ -13,6 +14,15 @@ const router = express.Router();
 
 router.param('id', validateId);
 
+function visibleNotes(req) {
+  return req.userRole === 'student' ? studentNoteFilter(req.user) : { uploadedBy: req.userId, archived: { $ne: true } };
+}
+
+async function rosterClasses(teacherId) {
+  const grades = await Student.distinct('studentClass', { assignedTeacher: teacherId, active: { $ne: false } });
+  return [...new Set(grades.map(classNumber))].filter(n => n >= 6 && n <= 12).sort((a, b) => a - b);
+}
+
 /**
  * GET /api/notes/:id/download
  * Generate a time-limited signed download link for restricted files and return JSON.
@@ -20,13 +30,13 @@ router.param('id', validateId);
  */
 router.get('/:id/download', auth, async (req, res) => {
   try {
-    const note = await Note.findById(req.params.id);
-    if (!note || !canReadNote(req, note)) {
+    const note = await Note.findOne({ _id: req.params.id, ...visibleNotes(req) });
+    if (!note) {
       return res.status(404).json({ message: 'Note not found.' });
     }
 
     // A legacy public URL is not an authorization mechanism.
-    if (!note.publicId) {
+    if (!note.publicId || deliveryType(note) !== 'authenticated') {
       return res.status(409).json({ message: 'This legacy note must be re-uploaded before it can be downloaded securely.' });
     }
 
@@ -38,7 +48,7 @@ router.get('/:id/download', auth, async (req, res) => {
       type: deliveryType(note),
       resource_type: isImage ? 'image' : 'raw',
       attachment: true,
-      expires_at: Math.floor(Date.now() / 1000) + 300 // Five-minute download grant.
+      expires_at: Math.floor(Date.now() / 1000) + 60 // One-minute download grant.
     });
 
     res.json({ downloadUrl: signedUrl });
@@ -52,15 +62,18 @@ router.use(auth);
 
 /**
  * GET /api/notes
- * Fetch all shared notes across the academy. Populates the teacher details.
+ * List materials within the caller’s scope. Populates the teacher details.
  */
 router.get('/', async (req, res) => {
   try {
-    const filter = req.userRole === 'student' ? { class: { $in: classVariants(req.user.studentClass) } } : {};
+    if (req.query.includeArchived !== undefined && !['true', 'false'].includes(req.query.includeArchived)) return res.status(400).json({ message: 'Invalid archive filter.' });
+    const filter = req.userRole === 'teacher' && req.query.includeArchived === 'true'
+      ? { uploadedBy: req.userId }
+      : visibleNotes(req);
     const notes = await Note.find(filter)
       .select('-fileUrl -publicId')
       .populate('uploadedBy', 'name batchName')
-      .sort({ createdAt: -1 }).lean();
+      .sort({ createdAt: -1, _id: -1 }).setOptions(req.pageOptions).lean();
     res.json(notes);
   } catch (error) {
     reportError(error, 'fetch_notes_error', req);
@@ -76,6 +89,29 @@ router.use((req, res, next) => {
   next();
 });
 
+router.get('/classes', async (req, res) => {
+  try {
+    res.json(await rosterClasses(req.userId));
+  } catch (error) {
+    reportError(error, 'note_classes_error', req);
+    res.status(500).json({ message: 'Cannot load assigned classes.' });
+  }
+});
+
+router.patch('/:id/archive', bodyFields({ archived: value => typeof value === 'boolean' }), async (req, res) => {
+  try {
+    const { archived } = req.body;
+    if (typeof archived !== 'boolean') return res.status(400).json({ message: 'Archive status required.' });
+    const note = await Note.findOneAndUpdate({ _id: req.params.id, uploadedBy: req.userId },
+      { $set: { archived } }, { returnDocument: 'after' }).select('archived');
+    if (!note) return res.status(404).json({ message: 'Note not found.' });
+    res.json(note);
+  } catch (error) {
+    reportError(error, 'archive_note_error', req);
+    res.status(500).json({ message: 'Could not change archive status.' });
+  }
+});
+
 /**
  * DELETE /api/notes/:id
  * Delete a study note from MongoDB and its associated asset from Cloudinary.
@@ -83,14 +119,9 @@ router.use((req, res, next) => {
  */
 router.delete('/:id', async (req, res) => {
   try {
-    const note = await Note.findById(req.params.id);
+    const note = await Note.findOne({ _id: req.params.id, uploadedBy: req.userId });
     if (!note) {
       return res.status(404).json({ message: 'Note not found.' });
-    }
-
-    // Verify uploader ownership
-    if (note.uploadedBy.toString() !== req.userId.toString()) {
-      return res.status(403).json({ message: 'Unauthorized. You can only delete your own notes.' });
     }
 
     // Terminate asset on Cloudinary if publicId is present
@@ -107,7 +138,7 @@ router.delete('/:id', async (req, res) => {
     }
 
     // Delete from MongoDB notes collection
-    await Note.findByIdAndDelete(note._id);
+    await Note.deleteOne({ _id: note._id, uploadedBy: req.userId });
     res.json({ message: 'Note deleted successfully.' });
   } catch (error) {
     reportError(error, 'delete_note_error', req);
@@ -140,11 +171,19 @@ router.post('/', ...noteUpload, bodyFields({ displayName: text(200), class: text
       return res.status(400).json({ message: 'Display name, class, and subject are required.' });
     }
 
+    if (req.user.subjects?.length && !req.user.subjects.includes(subject)) {
+      return res.status(403).json({ message: 'Choose one of your assigned subjects.' });
+    }
     if (!req.file) {
       return res.status(400).json({ message: 'Please select a file to upload.' });
     }
 
     const teacherId = req.userId;
+    const gradeNumber = classNumber(grade);
+    if (!(await rosterClasses(teacherId)).includes(gradeNumber)) {
+      return res.status(403).json({ message: 'Choose a class with active students in your batch.' });
+    }
+    const canonicalGrade = gradeNumber + 'th';
 
     // Convert file size
     const fileSizeStr = formatBytes(req.file.size);
@@ -159,7 +198,7 @@ router.post('/', ...noteUpload, bodyFields({ displayName: text(200), class: text
     // Sanitize filename to prevent URL encoding issues with special characters (+, spaces, parenthesis)
     const assetName = `${crypto.randomUUID()}${resourceType === 'raw' ? `.${ext.toLowerCase()}` : ''}`;
 
-    const folder = noteFolder({ class: grade, subject, uploadedBy: teacherId });
+    const folder = noteFolder({ class: canonicalGrade, subject, uploadedBy: teacherId });
     const cloudinaryResult = await cloudinary.uploadStreamToCloudinary(req.file.buffer, {
       type: 'authenticated', resource_type: resourceType, public_id: `${folder}/${assetName}`,
       ...(process.env.CLOUDINARY_FOLDER_MODE !== 'fixed' ? { asset_folder: folder, display_name: displayName.trim() } : {}),
@@ -170,7 +209,7 @@ router.post('/', ...noteUpload, bodyFields({ displayName: text(200), class: text
     let note;
     try { note = await Note.create({
       displayName,
-      class: grade,
+      class: canonicalGrade,
       subject,
       description: description || '',
       uploadedBy: teacherId,

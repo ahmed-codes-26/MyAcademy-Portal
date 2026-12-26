@@ -18,7 +18,7 @@ export default function WhatsAppConnectionReminder() {
       if (!active || pending || document.visibilityState !== 'visible') return;
       pending = true;
       try {
-        const { data } = await api.get('/teacher/whatsapp/status', { signal: controller.signal });
+        const { data } = await api.post('/teacher/whatsapp/status', {}, { signal: controller.signal });
         if (!active) return;
         if (data.status === 'connected') {
           toast.dismiss(notification);

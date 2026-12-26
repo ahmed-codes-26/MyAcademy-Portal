@@ -1,3 +1,4 @@
+import ChangePassword from './ChangePassword';
 import profileImage from '../utils/profileImage';
 import logoUrl from '../assets/logo.svg';
 import { useState, useEffect } from 'react';
@@ -30,15 +31,14 @@ export default function TeacherSidebar() {
     setCollapsed(!collapsed);
   };
 
-  const handleLogout = () => {
-    logout();
-    navigate('/login');
+  const handleLogout = async () => {
+    if (await logout()) navigate('/login');
   };
 
   const navItems = [
     { to: '/teacher/dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { to: '/teacher/attendance', label: 'Attendance', icon: CalendarCheck },
-    { to: '/teacher/fee', label: 'Fee', icon: CreditCard },
+    ...(admin?.canRecordFees ? [{ to: '/teacher/fee', label: 'Fee', icon: CreditCard }] : []),
     { to: '/teacher/stats', label: 'Attendance Stats', icon: BarChart3 },
     { to: '/teacher/notes', label: 'Notes', icon: FileText },
     { to: '/teacher/test-notes', label: 'Test notes', icon: FileText },
@@ -75,7 +75,7 @@ export default function TeacherSidebar() {
         <PanelLeft className="w-[18px] h-[18px]" aria-hidden="true" />
       </button>
 
-      <aside id="teacher-sidebar" className={`teacher-sidebar fixed left-0 top-0 h-screen w-[260px] bg-white border-r border-slate-200 shadow-sm flex flex-col py-6 z-50 transition-transform duration-300 ease-in-out lg:translate-x-0 ${
+      <aside id="teacher-sidebar" className={`teacher-sidebar fixed left-0 top-0 h-screen w-[260px] bg-white border-r border-slate-200 shadow-sm flex flex-col overflow-y-auto py-6 z-50 transition-transform duration-300 ease-in-out lg:translate-x-0 ${
         isOpen ? 'translate-x-0' : '-translate-x-full'
       }`}>
         {/* Brand Header */}
@@ -153,6 +153,7 @@ export default function TeacherSidebar() {
             </div>
           </div>
 
+          <ChangePassword />
           <button
             onClick={handleLogout}
             className="flex items-center justify-center gap-2 w-full px-4 py-2 text-xs font-semibold text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-slate-200"

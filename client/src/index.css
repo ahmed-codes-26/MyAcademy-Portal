@@ -265,3 +265,10 @@ select option { background: var(--color-surface); color: var(--color-text-primar
 }
 .portal-toast-container { top: max(1rem, env(safe-area-inset-top)); right: max(1rem, env(safe-area-inset-right)); left: max(1rem, env(safe-area-inset-left)); width: auto; max-height: calc(100dvh - 2rem); overflow-y: auto; }
 @media (min-width: 640px) { .portal-toast-container { left: auto; width: 24rem; max-width: calc(100vw - 2rem); } }
+
+@media print {
+  body:has(#print-backup-codes) * { visibility: hidden; }
+  body:has(#print-backup-codes) #print-backup-codes,
+  body:has(#print-backup-codes) #print-backup-codes * { visibility: visible; }
+  #print-backup-codes { position: fixed; inset: 0; background: white; color: black; }
+}

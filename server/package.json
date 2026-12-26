@@ -11,17 +11,20 @@
     "security:notes": "node scripts/secure-notes.js",
     "security:whatsapp": "node scripts/encrypt-whatsapp.js",
     "storage:organize": "node scripts/organize-notes.js",
+    "check:deployment": "node scripts/check-deployment.js",
     "db:indexes": "node scripts/ensure-indexes.js"
   },
   "engines": {
-    "node": ">=20.9.0"
+    "node": ">=20.19.0"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^7.0.0-rc14",
     "bcryptjs": "^2.4.3",
     "cloudinary": "^2.5.1",
     "compression": "^1.8.2",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
+    "csrf-csrf": "^4.1.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "express-rate-limit": "^8.7.1",
@@ -29,13 +32,14 @@
     "file-type": "^21.3.4",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.9.5",
+    "mongoose": "^9.13.6",
     "multer": "^2.5.0",
+    "pdf-lib": "^1.17.1",
     "pino": "^10.3.1",
     "qrcode": "^1.5.4",
     "sharp": "^0.35.5"
   },
   "devDependencies": {
-    "mongodb-memory-server": "^10.4.3"
+    "mongodb-memory-server": "^12.1.0"
   }
 }

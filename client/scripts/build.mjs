@@ -13,7 +13,8 @@ const { render } = await import(pathToFileURL(path.resolve('.cache/home-render/e
 let shell = await readFile('dist/index.html', 'utf8');
 // The SPA shell never contains public-page markup or an indexable directive.
 shell = shell.replace('<head>', '<head>\n    <meta name="robots" content="noindex, follow" />');
-await writeFile('dist/portal.html', shell);
+await writeFile('dist/portal.html', shell.replace('<div id="root"></div>',
+  '<div id="root"><main style="padding:2rem;font-family:system-ui">Loading MyAcademy… <a href="/login" style="text-decoration:underline">Retry sign-in</a><noscript> Enable JavaScript to sign in.</noscript></main></div>'));
 await writeFile('dist/404.html', shell.replace('<div id="root"></div>', '<div id="root"><main><h1>Page not found</h1><p>This page does not exist.</p><a href="/">Return to MyAcademy Portal</a></main></div>'));
 const title = 'MyAcademy Portal | Attendance, Fees & Study Materials';
 const description = 'A tuition-center portal for administrators, teachers, and students. Manage attendance, monthly fees, accounts, and class study materials in one place.';

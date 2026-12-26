@@ -16,6 +16,7 @@ const attendanceSchema = new mongoose.Schema(
       type: Date,
       required: [true, 'Date is required'],
     },
+    lastAlert: { type: mongoose.Schema.Types.ObjectId, ref: 'AbsenceAlert' },
     status: {
       type: String,
       enum: ['present', 'absent', 'leave'],

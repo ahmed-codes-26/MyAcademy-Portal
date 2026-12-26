@@ -8,9 +8,8 @@ export default function Navbar() {
   const { logout } = useAuth();
   const navigate = useNavigate();
 
-  const handleLogout = () => {
-    logout();
-    navigate('/login');
+  const handleLogout = async () => {
+    if (await logout()) navigate('/login');
   };
 
   return (
@@ -37,6 +36,7 @@ export default function Navbar() {
         {/* Right actions */}
         <div className="flex items-center justify-end w-full sm:w-auto gap-1.5 sm:gap-2">
           <button onClick={() => navigate('/admin/dashboard')} aria-label="Dashboard" className="p-2 text-xs sm:text-sm text-slate-600 hover:bg-slate-100 rounded-lg">Dashboard</button>
+          <button onClick={() => navigate('/admin/fees')} className="p-2 text-xs sm:text-sm text-slate-600 hover:bg-slate-100 rounded-lg">Fees</button>
           <button
             id="nav-account-btn"
             onClick={() => navigate('/account')}

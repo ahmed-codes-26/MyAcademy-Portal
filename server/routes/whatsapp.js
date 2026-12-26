@@ -15,11 +15,11 @@ router.use((req, res, next) => {
 });
 
 /**
- * GET /api/teacher/whatsapp/status
+ * POST /api/teacher/whatsapp/status
  * Retrieves current WhatsApp linkage status, phone, and base64 QR code image.
  * Triggers lazy initialization if the session isn't active in memory.
  */
-router.get('/status', (req, res) => {
+router.post('/status', (req, res) => {
   try {
     const statusInfo = getSessionStatus(req.userId);
     res.json(statusInfo);

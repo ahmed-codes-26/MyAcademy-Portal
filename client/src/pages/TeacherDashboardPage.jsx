@@ -106,7 +106,7 @@ export default function TeacherDashboardPage() {
 
           {/* Summary Metrics */}
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-            {/* Fee Received */}
+            {metrics.feeReceived !== undefined && <>
             <div className="bg-white rounded-xl p-5 shadow-sm border border-slate-200 flex flex-col">
               <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Fee Received</span>
               <span className="text-2xl font-bold text-slate-900">
@@ -130,6 +130,7 @@ export default function TeacherDashboardPage() {
               </div>
             </div>
 
+            </>}
             {/* Total Students */}
             <div className="bg-white rounded-xl p-5 shadow-sm border border-slate-200 flex flex-col">
               <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Total Students</span>

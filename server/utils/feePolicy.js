@@ -1,5 +1,5 @@
 // Private billing policy. Never serialize these fields to teacher/student responses.
-const privateFeeFields = '+feeExempt +feeExemptFrom';
+const privateFeeFields = '+feeExempt +feeExemptFrom +billedThrough';
 
 function currentBillingPeriod(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {

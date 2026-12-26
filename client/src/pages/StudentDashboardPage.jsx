@@ -1,3 +1,6 @@
+import FeeHistory, { FeeState } from '../components/FeeHistory';
+import { billingToday, money } from '../utils/billing';
+import ChangePassword from '../components/ChangePassword';
 import profileImage from '../utils/profileImage';
 import DashboardSkeleton from '../components/DashboardSkeleton';
 import logoUrl from '../assets/logo.svg';
@@ -42,8 +45,8 @@ export default function StudentDashboardPage() {
 
   // Filter state
   const [viewMode, setViewMode] = useState('all'); // 'all' | 'monthly'
-  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
-  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState(Number(billingToday().slice(5, 7)));
+  const [selectedYear, setSelectedYear] = useState(Number(billingToday().slice(0, 4)));
 
   // Dashboard Data State
   const [dashboardData, setDashboardData] = useState(null);
@@ -57,7 +60,7 @@ export default function StudentDashboardPage() {
     try {
       const res = await api.get(`/notes/${note._id}/download`);
       const downloadUrl = res.data?.downloadUrl;
-      if (!downloadUrl) {
+      if (!downloadUrl || new URL(downloadUrl).origin !== 'https://api.cloudinary.com') {
         throw new Error('Download URL not available.');
       }
       const link = document.createElement('a');
@@ -85,16 +88,15 @@ export default function StudentDashboardPage() {
     const controller = new AbortController();
     setLoading(true); setDashboardError('');
     api.get('/student/dashboard', { signal: controller.signal,
-      params: { viewMode, month: selectedMonth, year: selectedYear },
+      params: viewMode === 'monthly' ? { viewMode, month: selectedMonth, year: selectedYear } : { viewMode },
     }).then((res) => { if (!controller.signal.aborted) setDashboardData(res.data); })
       .catch((err) => { if (!controller.signal.aborted) setDashboardError(err.response?.data?.message || 'Could not load your records. Please retry.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [viewMode, selectedMonth, selectedYear, revision]);
 
-  const handleLogout = () => {
-    logout();
-    navigate('/login');
+  const handleLogout = async () => {
+    if (await logout()) navigate('/login');
   };
 
   const scrollToNotes = () => {
@@ -182,6 +184,7 @@ export default function StudentDashboardPage() {
 
           {/* Right Actions */}
           <div className="flex items-center gap-3 sm:gap-4">
+            <ChangePassword compact />
             <button
               onClick={scrollToNotes}
               aria-label="Study notes"
@@ -381,27 +384,35 @@ export default function StudentDashboardPage() {
             <div className="flex justify-between items-start mb-4">
               <div className="flex items-center gap-2">
                 <Wallet className="w-5 h-5 text-amber-500" />
-                <h2 className="text-base font-bold text-slate-900">Fee Status</h2>
+                <h2 className="text-base font-bold text-slate-900">Fee status</h2>
               </div>
-              <span
-                className={`px-3 py-1 rounded-full text-xs font-bold ${
-                  fee?.status === 'PAID'
-                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                    : 'bg-red-100 text-red-800 border border-red-200'
-                }`}
-              >
-                {fee?.status || 'PENDING'}
-              </span>
+              <FeeState state={fee.state} />
             </div>
-
             <div>
-              <p className="text-3xl font-black text-slate-900 tracking-tight">
-                Rs. {(fee?.amount || 0).toLocaleString('en-PK')}
+              <p className="text-xs font-semibold text-slate-500">
+                {viewMode === 'monthly' ? MONTH_NAMES[selectedMonth - 1] + ' ' + selectedYear : 'Current month'}
+                {fee.dueDate && ' / Due ' + fee.dueDate}
               </p>
-              <p className="text-xs text-slate-500 font-medium mt-1">
-                {fee?.status === 'PAID' ? 'Paid: ' : 'Pending: '}Rs. {(fee?.status === 'PAID' ? (fee?.paidAmount || 0) : ((fee?.amount || 0) - (fee?.paidAmount || 0))).toLocaleString('en-PK')}
+              <p className="mt-1 text-2xl font-black text-slate-900">{money(fee.totalPaisa)} outstanding</p>
+              <p className="mt-1 text-sm text-slate-600">
+                {money(Math.round(fee.paidAmount * 100))} paid of {money(Math.round(fee.amount * 100))} this month
+                {fee.previousPaisa > 0 && <span className="block mt-1 text-rose-700">Previous dues {money(fee.previousPaisa)}</span>}
               </p>
             </div>
+            <details className="mt-4 border-t border-slate-100 pt-3">
+              <summary className="cursor-pointer text-sm font-semibold text-amber-800">All billing months and payment history</summary>
+              {!fee.history.length && <p className="mt-2 text-sm text-slate-500">No itemized fee records yet.</p>}
+              {fee.history.map(bill => (
+                <div key={bill.year + '-' + bill.month} className="mt-3 rounded-xl bg-slate-50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold">
+                    {MONTH_NAMES[bill.month]} {bill.year}<FeeState state={bill.state} />
+                  </div>
+                  <p className="mt-1 text-xs text-slate-600">{money(bill.balancePaisa)} outstanding of {money(bill.amountPaisa)}
+                    {bill.dueDate && ' / Due ' + bill.dueDate}</p>
+                  <FeeHistory entries={bill.entries} />
+                </div>
+              ))}
+            </details>
           </article>
 
           {/* Card 3: Attendance Trend (Bento Cell: 8 cols) */}
