@@ -1,5 +1,5 @@
 import FeeHistory, { FeeState } from '../components/FeeHistory';
-import { billingToday, money } from '../utils/billing';
+import { billingToday, money, showPreviousOverdue } from '../utils/billing';
 import ChangePassword from '../components/ChangePassword';
 import profileImage from '../utils/profileImage';
 import DashboardSkeleton from '../components/DashboardSkeleton';
@@ -397,7 +397,7 @@ export default function StudentDashboardPage() {
               <p className="mt-1 text-sm text-slate-600">
                 {money(Math.round(fee.paidAmount * 100))} paid of {money(Math.round(fee.amount * 100))} this month
                 {fee.previousPaisa > 0 && <span className="block mt-1">Previous dues {money(fee.previousPaisa)}
-                  {fee.previousOverduePaisa > 0 && <span className="text-rose-700"> ({money(fee.previousOverduePaisa)} overdue)</span>}
+                  {showPreviousOverdue(fee) && <span className="text-rose-700"> ({money(fee.previousOverduePaisa)} overdue)</span>}
                 </span>}
               </p>
             </div>

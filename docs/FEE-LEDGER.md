@@ -2,7 +2,7 @@
 
 Open **Fees** in the admin navigation or **Fee** in the teacher sidebar. Teachers need payment permission to change records and can access only their active roster.
 
-1. Choose a billing month. The portal bills active students automatically from their enrollment month, including the full first month. Each monthly fee is due on the last day of that month. **Monthly status** applies only to the selected month. A paid month stays **Paid** even if an earlier balance is overdue. **Previous dues** shows older balances and identifies the overdue portion. **Total payable** adds previous dues to the selected month's unpaid balance.
+1. Choose a billing month. The portal bills active students automatically from their enrollment month, including the full first month. Each monthly fee is due on the last day of that month. A **Paid** month shows **View history** without an overdue warning or payment form. **Previous dues** still counts toward **Total payable**. Select the earlier unpaid month to manage its balance.
 2. Use **Record payment** to enter a full or partial amount in PKR, payment date and method. Check the preview before saving. Money goes to the oldest open month first. Each portion appears in its original billing month. The eye control reveals the amounts in the table.
 3. To correct a payment, open **View history** or **Record payment**, choose **Reverse** beside the original receipt and enter a reason. For a split payment, reverse each affected portion in its own billing month. Each portion can be reversed once. Enter a replacement payment separately if needed.
 4. Students can expand **All billing months and payment history** in their dashboard. Staff identities and reversal reasons stay private.
